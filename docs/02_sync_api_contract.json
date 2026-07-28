@@ -1,0 +1,36 @@
+{
+  "API_Version": "1.0",
+  "Base_URL": "http://<TAILSCALE_IP>:3000/api/sync",
+  "Endpoints": [
+    {
+      "Method": "GET",
+      "Path": "/pull",
+      "Query_Parameters": {
+        "lastSync": "ISO8601 Timestamp (e.g., 2026-07-26T14:48:00.000Z). Send '1970-01-01T00:00:00.000Z' for initial sync."
+      },
+      "Description": "Mobile app requests all records modified on the server AFTER the provided lastSync timestamp.",
+      "Response_Format": {
+        "timestamp": "ISO8601 Server Current Time",
+        "data": {
+          "workouts": ["Array of WorkoutSession objects matching SQL schema"],
+          "sets": ["Array of ExerciseSet objects matching SQL schema"],
+          "healthMetrics": ["Array of HealthMetric objects matching SQL schema"]
+        }
+      }
+    },
+    {
+      "Method": "POST",
+      "Path": "/push",
+      "Description": "Mobile app sends arrays of any records created, modified, or soft-deleted while offline.",
+      "Request_Body": {
+        "workouts": ["Array of modified WorkoutSession objects"],
+        "sets": ["Array of modified ExerciseSet objects"],
+        "healthMetrics": ["Array of modified HealthMetric objects"]
+      },
+      "Response_Format": {
+        "success": true,
+        "timestamp": "ISO8601 Server Current Time"
+      }
+    }
+  ]
+}
