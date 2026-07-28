@@ -2,77 +2,141 @@ package com.example.frisbeetraining.ui.schedule
 
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.health.connect.client.PermissionController
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.work.Constraints
+import androidx.work.ExistingWorkPolicy
+import androidx.work.NetworkType
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.WorkInfo
+import androidx.work.WorkManager
+import com.example.frisbeetraining.data.sync.SyncPrefs
+import com.example.frisbeetraining.data.sync.SyncWorker
 import com.example.frisbeetraining.sensors.HealthConnectManager
 import com.example.frisbeetraining.ui.logger.WorkoutLoggerViewModel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 
-data class TrainingPhase(
-    val phaseNumber: Int,
-    val title: String,
-    val dates: String,
-    val goal: String,
-    val isCurrent: Boolean = false
-)
+data class TrainingPhase(val phaseNumber: Int, val title: String, val dates: String, val goal: String, val isCurrent: Boolean = false)
 
 val macrocycles = listOf(
-    TrainingPhase(1, "Force Base & Tissue Resilience", "Oct - Dec (Michaelmas)", "Build structural tolerance for heavy indoor cutting and eccentric braking strength.", isCurrent = true),
-    TrainingPhase(2, "Max Strength & Raw Velocity", "Dec - Jan (Xmas Vac)", "Absolute strength peak and max velocity speed mechanics. No academic load."),
-    TrainingPhase(3, "Explosive Power & COD", "Jan - Mar (Hilary)", "Convert raw strength into RFD. Focus on 45° and 90° plant-and-cut mechanics."),
-    TrainingPhase(4, "RSA & Power Endurance", "Mar - Apr (Easter Vac)", "Condition the body to repeat explosive efforts without accumulating debilitating fatigue."),
-    TrainingPhase(5, "Peak In-Season Readiness", "Apr - Jun (Trinity / BUCS)", "Maximum freshness, technical execution, injury avoidance."),
-    TrainingPhase(6, "Off-Season Rebuild", "Jun - Sep (Summer Vac)", "Address asymmetries, heal micro-traumas, build up to GB late-year trials.")
+    TrainingPhase(1, "Force Base & Tissue Resilience", "Oct - Dec", "Build structural tolerance for heavy indoor cutting and eccentric braking strength.", isCurrent = true),
+    TrainingPhase(2, "Max Strength & Raw Velocity", "Dec - Jan", "Absolute strength peak and max velocity speed mechanics. No academic load."),
+    TrainingPhase(3, "Explosive Power & COD", "Jan - Mar", "Convert raw strength into RFD. Focus on plant-and-cut mechanics."),
+    TrainingPhase(4, "RSA & Power Endurance", "Mar - Apr", "Condition the body to repeat explosive efforts without accumulating debilitating fatigue.")
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ScheduleScreen(
-    viewModel: WorkoutLoggerViewModel = viewModel()
+    viewModel: WorkoutLoggerViewModel = viewModel(),
+    onOpenSettings: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
     val healthConnectManager = remember { HealthConnectManager(context) }
+    val prefs = remember { SyncPrefs(context) }
+    val workManager = remember { WorkManager.getInstance(context) }
 
-    // State to track if we need to show the manual sync button
+    // 1. LIVE NETWORK INDICATOR
+    val workInfos by workManager.getWorkInfosForUniqueWorkFlow("MASTER_SYNC_JOB").collectAsState(initial = emptyList())
+    val activeSync = workInfos.firstOrNull()
+
+    var syncStatusText by remember { mutableStateOf("Idle") }
+    LaunchedEffect(activeSync?.state) {
+        syncStatusText = when (activeSync?.state) {
+            WorkInfo.State.ENQUEUED -> "Waiting for Network..."
+            WorkInfo.State.RUNNING -> "Syncing..."
+            WorkInfo.State.SUCCEEDED -> "Sync Complete!"
+            WorkInfo.State.FAILED -> "Sync Failed"
+            else -> "Idle"
+        }
+    }
+
+    // 2. LIVE SYNC TIME LISTENER
+    var lastSyncTimestamp by remember { mutableStateOf(prefs.getLastSyncTimestamp()) }
+    var lastSyncDisplay by remember { mutableStateOf("Checking...") }
+
+    val listener = remember {
+        android.content.SharedPreferences.OnSharedPreferenceChangeListener { sharedPrefs, key ->
+            if (key == "LAST_SYNC_TIME") {
+                lastSyncTimestamp = sharedPrefs.getString(key, "1970-01-01T00:00:00.000Z") ?: "1970-01-01T00:00:00.000Z"
+            }
+        }
+    }
+
+    DisposableEffect(context) {
+        prefs.prefs.registerOnSharedPreferenceChangeListener(listener)
+        onDispose { prefs.prefs.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
+
+    LaunchedEffect(lastSyncTimestamp) {
+        if (lastSyncTimestamp.startsWith("1970")) {
+            lastSyncDisplay = "Never Synced"
+        } else {
+            try {
+                val formatter = DateTimeFormatter.ofPattern("MMM dd, HH:mm:ss").withZone(ZoneId.systemDefault())
+                lastSyncDisplay = formatter.format(Instant.parse(lastSyncTimestamp))
+            } catch (e: Exception) {
+                lastSyncDisplay = "Unknown"
+            }
+        }
+    }
+
+    var permissionsChecked by remember { mutableStateOf(false) }
     var permissionsGranted by remember { mutableStateOf(false) }
 
-    val permissionLauncher = rememberLauncherForActivityResult(
-        contract = PermissionController.createRequestPermissionResultContract()
-    ) { granted ->
+    val permissionLauncher = rememberLauncherForActivityResult(PermissionController.createRequestPermissionResultContract()) { granted ->
         if (granted.containsAll(healthConnectManager.permissions)) {
             permissionsGranted = true
             coroutineScope.launch {
                 val data = healthConnectManager.readYesterdayMetrics()
-                if (data != null) {
-                    viewModel.saveHealthMetrics(data.rhr, data.sleepMinutes, data.activeCalories)
-                    Toast.makeText(context, "Pixel Watch Data Auto-Synced!", Toast.LENGTH_SHORT).show()
-                }
+                if (data != null) viewModel.saveHealthMetrics(data.rhr, data.sleepMinutes, data.activeCalories)
             }
-        } else {
-            Toast.makeText(context, "Permission denied by user.", Toast.LENGTH_SHORT).show()
         }
     }
 
-    // AUTO-SYNC ON LAUNCH
-    // This fires silently in the background every time you open the app!
+    // THE MISSING LAUNCHED EFFECT: Fixes flashing button & triggers auto-sync!
     LaunchedEffect(Unit) {
         if (healthConnectManager.hasAllPermissions()) {
             permissionsGranted = true
             val data = healthConnectManager.readYesterdayMetrics()
-            if (data != null) {
-                viewModel.saveHealthMetrics(data.rhr, data.sleepMinutes, data.activeCalories)
-                // Note: We don't show a Toast here to keep the UX clean, it just quietly syncs!
-            }
+            if (data != null) viewModel.saveHealthMetrics(data.rhr, data.sleepMinutes, data.activeCalories)
+        }
+        permissionsChecked = true
+
+        val syncReq = OneTimeWorkRequestBuilder<SyncWorker>()
+            .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+            .build()
+        workManager.enqueueUniqueWork("MASTER_SYNC_JOB", ExistingWorkPolicy.REPLACE, syncReq)
+    }
+
+    // 3. PULL TO REFRESH
+    var isRefreshing by remember { mutableStateOf(false) }
+    val onRefresh: () -> Unit = {
+        isRefreshing = true
+        coroutineScope.launch {
+            val syncReq = OneTimeWorkRequestBuilder<SyncWorker>()
+                .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+                .build()
+            workManager.enqueueUniqueWork("MASTER_SYNC_JOB", ExistingWorkPolicy.REPLACE, syncReq)
+            delay(1500) // Visual buffer
+            isRefreshing = false
         }
     }
 
@@ -80,54 +144,56 @@ fun ScheduleScreen(
         topBar = {
             TopAppBar(
                 title = { Text("GB U24 Pathway", fontWeight = FontWeight.Bold) },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.primaryContainer,
-                    titleContentColor = MaterialTheme.colorScheme.onPrimaryContainer
-                )
+                actions = { Button(onClick = onOpenSettings) { Text("Settings") } },
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
             )
         }
     ) { innerPadding ->
-        Surface(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding),
-            color = MaterialTheme.colorScheme.background
-        ) {
-            LazyColumn(
-                contentPadding = PaddingValues(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+        Column(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
+
+            // --- LIVE TELEMETRY BAR ---
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
+                Column {
+                    Text("Network Status", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(syncStatusText, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = if (syncStatusText == "Syncing...") MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
+                }
+                Column(horizontalAlignment = Alignment.End) {
+                    Text("Last PC Sync", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(lastSyncDisplay, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                }
+            }
 
-                // Only show this button if permissions aren't granted yet!
-                if (!permissionsGranted) {
-                    item {
-                        Button(
-                            onClick = {
-                                permissionLauncher.launch(healthConnectManager.permissions)
-                            },
-                            modifier = Modifier.fillMaxWidth().height(56.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.tertiary)
-                        ) {
-                            Text("Authorize Pixel Watch Sync", style = MaterialTheme.typography.titleMedium)
+            // --- MAIN LIST WITH PULL TO REFRESH ---
+            PullToRefreshBox(
+                isRefreshing = isRefreshing,
+                onRefresh = onRefresh,
+                modifier = Modifier.fillMaxSize()
+            ) {
+                LazyColumn(
+                    contentPadding = PaddingValues(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.fillMaxSize()
+                ) {
+                    if (permissionsChecked && !permissionsGranted) {
+                        item {
+                            Button(
+                                onClick = { permissionLauncher.launch(healthConnectManager.permissions) },
+                                modifier = Modifier.fillMaxWidth().height(56.dp)
+                            ) { Text("Authorize Pixel Watch Sync") }
                         }
-                        Spacer(modifier = Modifier.height(16.dp))
                     }
-                }
 
-                item {
-                    Text(
-                        text = "52-Week Macrocycles",
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(bottom = 8.dp)
-                    )
+                    item { Text("52-Week Macrocycles", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold) }
+                    items(macrocycles) { phase -> PhaseCard(phase = phase) }
+                    item { Spacer(modifier = Modifier.height(80.dp)) }
                 }
-
-                items(macrocycles) { phase ->
-                    PhaseCard(phase = phase)
-                }
-
-                item { Spacer(modifier = Modifier.height(80.dp)) }
             }
         }
     }
@@ -138,28 +204,14 @@ fun PhaseCard(phase: TrainingPhase) {
     Card(
         modifier = Modifier.fillMaxWidth(),
         elevation = CardDefaults.cardElevation(defaultElevation = if (phase.isCurrent) 8.dp else 2.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = if (phase.isCurrent) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant
-        )
+        colors = CardDefaults.cardColors(containerColor = if (phase.isCurrent) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant)
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
-            Text(
-                text = "PHASE ${phase.phaseNumber}: ${phase.title}",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                color = if (phase.isCurrent) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            Text("PHASE ${phase.phaseNumber}: ${phase.title}", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
             Spacer(modifier = Modifier.height(4.dp))
-            Text(
-                text = phase.dates,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.secondary
-            )
+            Text(phase.dates, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
             Spacer(modifier = Modifier.height(8.dp))
-            Text(
-                text = phase.goal,
-                style = MaterialTheme.typography.bodyMedium
-            )
+            Text(phase.goal, style = MaterialTheme.typography.bodyMedium)
         }
     }
 }

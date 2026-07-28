@@ -21,7 +21,7 @@ class SyncWorker(
         val db = AppDatabase.getDatabase(applicationContext)
         val dao = db.frisbeeDao()
         val prefs = SyncPrefs(applicationContext)
-        val api = RetrofitClient.api
+        val api = RetrofitClient.getApi(applicationContext)
 
         return try {
             val lastSyncStr = prefs.getLastSyncTimestamp()
@@ -73,6 +73,7 @@ class SyncWorker(
                 prefs.updateLastSyncTimestamp(serverData.timestamp)
 
                 Log.d("SyncWorker", "Sync complete! New timestamp locked: ${serverData.timestamp}")
+                prefs.prefs.edit().putString("LAST_SYNC_ERROR", "None").apply()
                 Result.success()
             } else {
                 Log.e("SyncWorker", "Pull failed. Server responded: ${pullRes.code()}")
@@ -80,7 +81,12 @@ class SyncWorker(
             }
 
         } catch (e: Exception) {
-            Log.e("SyncWorker", "Sync exception (Network unreachable): ${e.message}")
+            Log.e("SyncWorker", "Sync exception: ${e.message}")
+
+            // Save the exact crash error so we can read it on the Settings screen!
+            val errorMessage = e.message ?: e.toString()
+            prefs.prefs.edit().putString("LAST_SYNC_ERROR", errorMessage).apply()
+
             Result.retry()
         }
     }

@@ -58,15 +58,15 @@ class WorkoutLoggerViewModel(application: Application) : AndroidViewModel(applic
     }
 
     private fun triggerSync() {
-        // We tell Android: "Run this sync only when a network is available"
-        val syncConstraints = Constraints.Builder()
-            .setRequiredNetworkType(NetworkType.CONNECTED)
+        val syncConstraints = androidx.work.Constraints.Builder()
+            .setRequiredNetworkType(androidx.work.NetworkType.CONNECTED)
             .build()
 
-        val syncRequest = OneTimeWorkRequestBuilder<SyncWorker>()
+        val syncRequest = androidx.work.OneTimeWorkRequestBuilder<com.example.frisbeetraining.data.sync.SyncWorker>()
             .setConstraints(syncConstraints)
             .build()
 
-        workManager.enqueue(syncRequest)
+        // FIX: Replaces anonymous enqueues with a single named unique job
+        workManager.enqueueUniqueWork("MASTER_SYNC_JOB", androidx.work.ExistingWorkPolicy.REPLACE, syncRequest)
     }
 }
