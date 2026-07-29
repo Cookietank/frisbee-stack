@@ -143,6 +143,7 @@ fun ScheduleScreen(
     Scaffold(
         topBar = {
             TopAppBar(
+                windowInsets = WindowInsets(0.dp),
                 title = { Text("GB U24 Pathway", fontWeight = FontWeight.Bold) },
                 actions = { Button(onClick = onOpenSettings) { Text("Settings") } },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
@@ -171,6 +172,7 @@ fun ScheduleScreen(
             }
 
             // --- MAIN LIST WITH PULL TO REFRESH ---
+            // ... inside your PullToRefreshBox ...
             PullToRefreshBox(
                 isRefreshing = isRefreshing,
                 onRefresh = onRefresh,
@@ -178,7 +180,7 @@ fun ScheduleScreen(
             ) {
                 LazyColumn(
                     contentPadding = PaddingValues(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
                     modifier = Modifier.fillMaxSize()
                 ) {
                     if (permissionsChecked && !permissionsGranted) {
@@ -190,8 +192,56 @@ fun ScheduleScreen(
                         }
                     }
 
-                    item { Text("52-Week Macrocycles", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold) }
-                    items(macrocycles) { phase -> PhaseCard(phase = phase) }
+                    item {
+                        Text("TODAY'S MISSION", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Black, color = MaterialTheme.colorScheme.primary)
+                    }
+
+                    // --- THE DAILY MISSION CARD ---
+                    item {
+                        val recentMetrics by viewModel.recentHealthMetrics.collectAsState()
+                        val readiness = com.example.frisbeetraining.domain.SportsScienceEngine.evaluateReadiness(recentMetrics)
+
+                        // Native Calendar Fetch!
+                        var daysUntilEvent by remember { mutableStateOf<Int?>(null) }
+                        LaunchedEffect(Unit) {
+                            // Only try to read the calendar if the user granted permission on the Schedule tab!
+                            if (androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.READ_CALENDAR) == android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                                val events = com.example.frisbeetraining.domain.CalendarEngine.fetchUpcomingFrisbeeEvents(context)
+                                daysUntilEvent = events.firstOrNull()?.daysAway
+                            }
+                        }
+
+                        val todayMission = com.example.frisbeetraining.domain.TrainingEngine.getTodaysMission(
+                            readiness = readiness,
+                            daysUntilNextTournament = daysUntilEvent
+                        )
+
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
+                        ) {
+                            Column(modifier = Modifier.padding(20.dp)) {
+                                Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                                    Text("Phase ${todayMission.phase}", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                                    Text(todayMission.type.name, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                                }
+                                Spacer(modifier = Modifier.height(8.dp))
+                                Text(todayMission.title, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Black)
+                                Spacer(modifier = Modifier.height(8.dp))
+                                Text(todayMission.description, style = MaterialTheme.typography.bodyMedium)
+
+                                if (todayMission.exercises.isNotEmpty()) {
+                                    Spacer(modifier = Modifier.height(16.dp))
+                                    Text("Regiment:", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelLarge)
+                                    todayMission.exercises.forEach { ex ->
+                                        Text("• ${ex.name} (${ex.targetReps})", style = MaterialTheme.typography.bodySmall)
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Leave space for bottom nav
                     item { Spacer(modifier = Modifier.height(80.dp)) }
                 }
             }
