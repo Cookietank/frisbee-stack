@@ -2,8 +2,10 @@ package com.example.frisbeetraining.data.remote
 
 import android.content.Context
 import com.google.gson.GsonBuilder
+import okhttp3.OkHttpClient
 import retrofit2.Retrofit
 import retrofit2.converter.gson.GsonConverterFactory
+import java.util.concurrent.TimeUnit
 
 object RetrofitClient {
     private var retrofit: Retrofit? = null
@@ -23,15 +25,23 @@ object RetrofitClient {
 
         if (retrofit == null || currentIp != ipInput) {
 
-            // FIX: Force strict ISO-8601 formatting for all Dates so Node.js can parse them!
             val gson = GsonBuilder()
                 .setDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'")
                 .create()
 
+            // FIX: Extend network timeout to 30 seconds to allow PC to process bulk data!
+            val okHttpClient = OkHttpClient.Builder()
+                .connectTimeout(30, TimeUnit.SECONDS)
+                .readTimeout(30, TimeUnit.SECONDS)
+                .writeTimeout(30, TimeUnit.SECONDS)
+                .build()
+
             retrofit = Retrofit.Builder()
                 .baseUrl(baseUrl)
+                .client(okHttpClient)
                 .addConverterFactory(GsonConverterFactory.create(gson))
                 .build()
+
             currentIp = ipInput
         }
 

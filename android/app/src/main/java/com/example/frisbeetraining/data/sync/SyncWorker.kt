@@ -7,6 +7,7 @@ import androidx.work.WorkerParameters
 import com.example.frisbeetraining.data.local.AppDatabase
 import com.example.frisbeetraining.data.remote.RetrofitClient
 import com.example.frisbeetraining.data.remote.SyncPayload
+import com.google.gson.GsonBuilder
 import java.time.Instant
 import java.util.Date
 
@@ -27,38 +28,34 @@ class SyncWorker(
             val lastSyncStr = prefs.getLastSyncTimestamp()
             val lastSyncDate = Date.from(Instant.parse(lastSyncStr))
 
-            // ==========================================
-            // PHASE A: PUSH LOCAL CHANGES TO SERVER
-            // ==========================================
+            // --- PHASE A: PUSH ---
             val workoutsToPush = dao.getWorkoutsModifiedSince(lastSyncDate)
             val setsToPush = dao.getSetsModifiedSince(lastSyncDate)
             val metricsToPush = dao.getMetricsModifiedSince(lastSyncDate)
             val nutritionToPush = dao.getNutritionModifiedSince(lastSyncDate)
             val gamificationToPush = dao.getGamificationModifiedSince(lastSyncDate)
+            val targetsToPush = dao.getGoldenTargetsModifiedSince(lastSyncDate)
+            val calendarToPush = dao.getCalendarEventsModifiedSince(lastSyncDate)
 
-            if (workoutsToPush.isNotEmpty() || setsToPush.isNotEmpty() ||
-                metricsToPush.isNotEmpty() || nutritionToPush.isNotEmpty() || gamificationToPush.isNotEmpty()) {
+            if (workoutsToPush.isNotEmpty() || setsToPush.isNotEmpty() || metricsToPush.isNotEmpty() ||
+                nutritionToPush.isNotEmpty() || gamificationToPush.isNotEmpty() || targetsToPush.isNotEmpty() || calendarToPush.isNotEmpty()) {
 
                 val payload = SyncPayload(
-                    workouts = workoutsToPush,
-                    sets = setsToPush,
-                    healthMetrics = metricsToPush,
-                    nutritionLogs = nutritionToPush,
-                    gamificationProfiles = gamificationToPush
+                    workoutsToPush, setsToPush, metricsToPush, nutritionToPush, gamificationToPush, targetsToPush, calendarToPush
                 )
+
+                // GOD MODE TELEMETRY: Save the EXACT payload as a JSON string
+                val gson = com.google.gson.GsonBuilder().setDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'").setPrettyPrinting().create()
+                prefs.prefs.edit().putString("LAST_PUSH_PAYLOAD", gson.toJson(payload)).apply()
 
                 val pushRes = api.pushData(payload)
 
                 if (!pushRes.isSuccessful) {
-                    Log.e("SyncWorker", "Push failed. Server responded: ${pushRes.code()}")
+                    prefs.prefs.edit().putString("LAST_SYNC_ERROR", "Server responded with HTTP ${pushRes.code()}").apply()
                     return Result.retry()
                 }
-                Log.d("SyncWorker", "Successfully pushed local changes to server.")
             }
-
-            // ==========================================
-            // PHASE B: PULL REMOTE CHANGES FROM SERVER
-            // ==========================================
+            // --- PHASE B: PULL ---
             val pullRes = api.pullData(lastSyncStr)
 
             if (pullRes.isSuccessful && pullRes.body() != null) {
@@ -69,24 +66,20 @@ class SyncWorker(
                 dao.upsertHealthMetrics(serverData.data.healthMetrics)
                 dao.upsertNutritionLogs(serverData.data.nutritionLogs)
                 dao.upsertGamificationProfiles(serverData.data.gamificationProfiles)
+                dao.upsertGoldenTargets(serverData.data.goldenTargets)
+                dao.upsertCalendarEvents(serverData.data.calendarEvents)
 
                 prefs.updateLastSyncTimestamp(serverData.timestamp)
-
-                Log.d("SyncWorker", "Sync complete! New timestamp locked: ${serverData.timestamp}")
                 prefs.prefs.edit().putString("LAST_SYNC_ERROR", "None").apply()
+
                 Result.success()
             } else {
-                Log.e("SyncWorker", "Pull failed. Server responded: ${pullRes.code()}")
+                prefs.prefs.edit().putString("LAST_SYNC_ERROR", "Pull failed with HTTP ${pullRes.code()}").apply()
                 Result.retry()
             }
 
         } catch (e: Exception) {
-            Log.e("SyncWorker", "Sync exception: ${e.message}")
-
-            // Save the exact crash error so we can read it on the Settings screen!
-            val errorMessage = e.message ?: e.toString()
-            prefs.prefs.edit().putString("LAST_SYNC_ERROR", errorMessage).apply()
-
+            prefs.prefs.edit().putString("LAST_SYNC_ERROR", e.message ?: e.toString()).apply()
             Result.retry()
         }
     }

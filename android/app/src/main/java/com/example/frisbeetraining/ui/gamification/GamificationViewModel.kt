@@ -80,6 +80,6 @@ class GamificationViewModel(application: Application) : AndroidViewModel(applica
     private fun triggerSync() {
         val syncConstraints = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
         val syncRequest = OneTimeWorkRequestBuilder<SyncWorker>().setConstraints(syncConstraints).build()
-        workManager.enqueueUniqueWork("MASTER_SYNC_JOB", ExistingWorkPolicy.REPLACE, syncRequest)
+        workManager.enqueueUniqueWork("MASTER_SYNC_JOB", ExistingWorkPolicy.APPEND_OR_REPLACE, syncRequest)
     }
 }

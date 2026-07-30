@@ -9,15 +9,22 @@ import androidx.health.connect.client.records.SleepSessionRecord
 import androidx.health.connect.client.request.ReadRecordsRequest
 import androidx.health.connect.client.time.TimeRangeFilter
 import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
 import java.time.temporal.ChronoUnit
+
+data class DailyHealthData(
+    val date: LocalDate,
+    val rhr: Int?,
+    val sleepMinutes: Int?,
+    val activeCalories: Int?
+)
 
 class HealthConnectManager(context: Context) {
 
-    // Ensure Health Connect is actually installed on the phone
     private val isAvailable = HealthConnectClient.getSdkStatus(context) == HealthConnectClient.SDK_AVAILABLE
     private val healthConnectClient by lazy { HealthConnectClient.getOrCreate(context) }
 
-    // The specific data points we need from the Pixel Watch
     val permissions = setOf(
         HealthPermission.getReadPermission(RestingHeartRateRecord::class),
         HealthPermission.getReadPermission(SleepSessionRecord::class),
@@ -30,44 +37,56 @@ class HealthConnectManager(context: Context) {
         return granted.containsAll(permissions)
     }
 
-    suspend fun readYesterdayMetrics(): BiometricSummary? {
-        if (!isAvailable || !hasAllPermissions()) return null
+    // NEW: Pulls the last 14 days and groups the data by day!
+    suspend fun syncHistoricalData(daysBack: Int = 14): List<DailyHealthData> {
+        if (!isAvailable || !hasAllPermissions()) return emptyList()
 
-        // Look at the last 24 hours of data
         val endTime = Instant.now()
-        val startTime = endTime.minus(24, ChronoUnit.HOURS)
+        val startTime = endTime.minus(daysBack.toLong(), ChronoUnit.DAYS)
         val timeRangeFilter = TimeRangeFilter.between(startTime, endTime)
 
-        // 1. Read Resting Heart Rate
-        val rhrRequest = ReadRecordsRequest(RestingHeartRateRecord::class, timeRangeFilter)
-        val rhrResponse = healthConnectClient.readRecords(rhrRequest)
-        val latestRhr = rhrResponse.records.lastOrNull()?.beatsPerMinute?.toInt()
+        // Fetch all raw data for the last 14 days
+        val rhrRecords = healthConnectClient.readRecords(ReadRecordsRequest(RestingHeartRateRecord::class, timeRangeFilter)).records
+        val sleepRecords = healthConnectClient.readRecords(ReadRecordsRequest(SleepSessionRecord::class, timeRangeFilter)).records
+        val calorieRecords = healthConnectClient.readRecords(ReadRecordsRequest(ActiveCaloriesBurnedRecord::class, timeRangeFilter)).records
 
-        // 2. Read Sleep (Summing up total duration in minutes)
-        val sleepRequest = ReadRecordsRequest(SleepSessionRecord::class, timeRangeFilter)
-        val sleepResponse = healthConnectClient.readRecords(sleepRequest)
-        val totalSleepMinutes = sleepResponse.records.sumOf {
-            ChronoUnit.MINUTES.between(it.startTime, it.endTime)
-        }.toInt()
+        // Temporary bucketing classes
+        class MutableDailyData(val date: LocalDate) {
+            val rhrList = mutableListOf<Int>()
+            var sleepMinutes = 0
+            var calories = 0
+        }
+        val dailyDataMap = mutableMapOf<LocalDate, MutableDailyData>()
 
-        // 3. Read Active Calories (Summing up total burn)
-        val calorieRequest = ReadRecordsRequest(ActiveCaloriesBurnedRecord::class, timeRangeFilter)
-        val calorieResponse = healthConnectClient.readRecords(calorieRequest)
-        val totalCalories = calorieResponse.records.sumOf {
-            it.energy.inKilocalories
-        }.toInt()
+        // Group RHR
+        rhrRecords.forEach { record ->
+            val date = record.time.atZone(ZoneId.systemDefault()).toLocalDate()
+            val data = dailyDataMap.getOrPut(date) { MutableDailyData(date) }
+            data.rhrList.add(record.beatsPerMinute.toInt())
+        }
 
-        return BiometricSummary(
-            rhr = latestRhr,
-            sleepMinutes = if (totalSleepMinutes > 0) totalSleepMinutes else null,
-            activeCalories = if (totalCalories > 0) totalCalories else null
-        )
+        // Group Sleep
+        sleepRecords.forEach { record ->
+            val date = record.endTime.atZone(ZoneId.systemDefault()).toLocalDate()
+            val data = dailyDataMap.getOrPut(date) { MutableDailyData(date) }
+            data.sleepMinutes += ChronoUnit.MINUTES.between(record.startTime, record.endTime).toInt()
+        }
+
+        // Group Calories
+        calorieRecords.forEach { record ->
+            val date = record.endTime.atZone(ZoneId.systemDefault()).toLocalDate()
+            val data = dailyDataMap.getOrPut(date) { MutableDailyData(date) }
+            data.calories += record.energy.inKilocalories.toInt()
+        }
+
+        // Convert to finalized list
+        return dailyDataMap.values.map {
+            DailyHealthData(
+                date = it.date,
+                rhr = if (it.rhrList.isNotEmpty()) it.rhrList.average().toInt() else null,
+                sleepMinutes = if (it.sleepMinutes > 0) it.sleepMinutes else null,
+                activeCalories = if (it.calories > 0) it.calories else null
+            )
+        }.sortedByDescending { it.date }
     }
 }
-
-// Simple data class to hold the read values
-data class BiometricSummary(
-    val rhr: Int?,
-    val sleepMinutes: Int?,
-    val activeCalories: Int?
-)

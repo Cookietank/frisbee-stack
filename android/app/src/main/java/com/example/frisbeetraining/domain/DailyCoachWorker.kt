@@ -25,21 +25,24 @@ class DailyCoachWorker(
     override suspend fun doWork(): Result {
         val hour = LocalTime.now().hour
         val mission = TrainingEngine.getTodaysMission()
+        val prefs = context.getSharedPreferences("frisbee_settings", Context.MODE_PRIVATE)
 
-        // 1. Morning Notification (Between 8 AM and 10 AM)
-        if (hour in 8..10) {
+        val morningEnabled = prefs.getBoolean("MORNING_NOTIF_ENABLED", true)
+        val eveningEnabled = prefs.getBoolean("EVENING_NOTIF_ENABLED", true)
+
+        // 1. Morning Notification
+        if (morningEnabled && hour in 8..10) {
             sendNotification(
                 title = "Today's Mission: ${mission.title}",
                 message = mission.description
             )
         }
 
-        // 2. Evening Accountability (Between 7 PM and 9 PM)
-        if (hour in 19..21) {
+        // 2. Evening Accountability
+        if (eveningEnabled && hour in 19..21) {
             val dao = AppDatabase.getDatabase(context).frisbeeDao()
             val activeWorkouts = dao.getAllActiveWorkouts().firstOrNull() ?: emptyList()
 
-            // Check if any workout was logged today
             val loggedToday = activeWorkouts.any {
                 val workoutDate = it.workoutDate.toInstant().atZone(ZoneId.systemDefault()).toLocalDate()
                 workoutDate == LocalDate.now()

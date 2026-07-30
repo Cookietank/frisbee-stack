@@ -9,6 +9,9 @@ import com.example.frisbeetraining.data.local.entity.GamificationEntity
 import com.example.frisbeetraining.data.local.entity.HealthMetricEntity
 import com.example.frisbeetraining.data.local.entity.NutritionEntity
 import com.example.frisbeetraining.data.local.entity.WorkoutEntity
+import com.example.frisbeetraining.data.local.entity.GoldenTargetEntity
+import com.example.frisbeetraining.data.local.entity.CalendarEventEntity
+
 import kotlinx.coroutines.flow.Flow
 import java.util.Date
 
@@ -70,6 +73,9 @@ interface FrisbeeDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertExerciseSets(sets: List<ExerciseSetEntity>)
 
+    @Query("UPDATE exercise_sets SET deletedAt = :date, updatedAt = :date WHERE workoutSessionId = :workoutId AND deletedAt IS NULL")
+    suspend fun softDeleteSetsForWorkout(workoutId: String, date: Date = Date())
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertHealthMetrics(metrics: List<HealthMetricEntity>)
 
@@ -78,4 +84,35 @@ interface FrisbeeDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertGamificationProfiles(profiles: List<GamificationEntity>)
+
+    // --- WAVE 3 UI QUERIES ---
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertGoldenTarget(target: GoldenTargetEntity)
+
+    @Query("SELECT * FROM golden_targets WHERE deletedAt IS NULL")
+    fun getAllGoldenTargets(): Flow<List<GoldenTargetEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertCalendarEvents(events: List<CalendarEventEntity>)
+
+    @Query("SELECT * FROM calendar_events WHERE deletedAt IS NULL")
+    fun getAllCalendarEvents(): Flow<List<CalendarEventEntity>>
+
+    @Query("SELECT * FROM calendar_events WHERE deletedAt IS NULL")
+    suspend fun getCalendarEventsSnapshot(): List<CalendarEventEntity>
+
+    // --- WAVE 3 SYNC PUSH ---
+    @Query("SELECT * FROM golden_targets WHERE updatedAt > :lastSync")
+    suspend fun getGoldenTargetsModifiedSince(lastSync: Date): List<GoldenTargetEntity>
+
+    @Query("SELECT * FROM calendar_events WHERE updatedAt > :lastSync")
+    suspend fun getCalendarEventsModifiedSince(lastSync: Date): List<CalendarEventEntity>
+
+    // --- WAVE 3 SYNC PULL ---
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertGoldenTargets(targets: List<GoldenTargetEntity>)
+
+    // --- WAVE 3 PB TRACKER ---
+    @Query("SELECT MAX(weight) FROM exercise_sets WHERE exerciseName = :exerciseName AND deletedAt IS NULL")
+    suspend fun getMaxWeightForExercise(exerciseName: String): Float?
 }

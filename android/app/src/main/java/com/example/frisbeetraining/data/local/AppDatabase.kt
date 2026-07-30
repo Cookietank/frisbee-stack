@@ -10,16 +10,21 @@ import com.example.frisbeetraining.data.local.entity.GamificationEntity
 import com.example.frisbeetraining.data.local.entity.HealthMetricEntity
 import com.example.frisbeetraining.data.local.entity.NutritionEntity
 import com.example.frisbeetraining.data.local.entity.WorkoutEntity
+import com.example.frisbeetraining.data.local.entity.GoldenTargetEntity
+import com.example.frisbeetraining.data.local.entity.CalendarEventEntity
+
 
 @Database(
     entities = [
         WorkoutEntity::class,
         ExerciseSetEntity::class,
         HealthMetricEntity::class,
-        NutritionEntity::class,       // Phase 6
-        GamificationEntity::class     // Phase 6
+        NutritionEntity::class,
+        GamificationEntity::class,
+        GoldenTargetEntity::class,
+        CalendarEventEntity::class
     ],
-    version = 2,                      // Upgraded Version!
+    version = 4,                      // Upgraded Version!
     exportSchema = false,
 )
 @TypeConverters(Converters::class)

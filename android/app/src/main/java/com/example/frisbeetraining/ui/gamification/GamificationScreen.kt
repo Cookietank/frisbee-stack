@@ -109,10 +109,31 @@ fun GamificationScreen(
 
             // --- NUTRITION ---
             Text("Log Daily Nutrition (+XP)", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleLarge)
+
+            // NEW: DYNAMIC MACRO CYCLING UI
+            val todayMission = com.example.frisbeetraining.domain.TrainingEngine.getTodaysMission()
+            val macroTargets = SportsScienceEngine.getDailyMacroTargets(todayMission.type)
+
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f))
+            ) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Text("Today's Target: ${todayMission.type.name}", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                        Text("Calories: ${macroTargets.calories} kcal", fontWeight = FontWeight.Black)
+                        Text("Protein: ${macroTargets.proteinGrams}g+", fontWeight = FontWeight.Black, color = MaterialTheme.colorScheme.primary)
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(macroTargets.advice, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+
             OutlinedTextField(value = caloriesString, onValueChange = { caloriesString = it }, label = { Text("Total Calories") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth(), singleLine = true)
             OutlinedTextField(value = proteinString, onValueChange = { proteinString = it }, label = { Text("Total Protein (g)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth(), singleLine = true)
 
-            Text("Pro Tip: Hitting >150g protein yields +100 Bonus XP!", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+            Text("Pro Tip: Hitting >${macroTargets.proteinGrams}g protein today yields +100 Bonus XP!", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
 
             Button(
                 onClick = {
@@ -120,7 +141,8 @@ fun GamificationScreen(
                     val protein = proteinString.toFloatOrNull()
                     if (calories != null || protein != null) {
                         viewModel.logNutritionAndGainXp(calories, protein)
-                        Toast.makeText(context, if (protein != null && protein >= 150) "+150 XP! Elite Protein Intake." else "+50 XP! Nutrition Logged.", Toast.LENGTH_SHORT).show()
+                        // Reward XP based on dynamic target!
+                        Toast.makeText(context, if (protein != null && protein >= macroTargets.proteinGrams) "+150 XP! Elite Protein Intake." else "+50 XP! Nutrition Logged.", Toast.LENGTH_SHORT).show()
                         onBackNav()
                     }
                 },

@@ -1,0 +1,4 @@
+- [x] Integrate `CalendarViewModel` into `CalendarScreen.kt`
+- [x] Fix warnings and deprecations in `CalendarScreen.kt`
+- [x] Clean up `CalendarViewModel.kt` warnings
+- [x] Verify build

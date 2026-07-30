@@ -1,63 +1,93 @@
 package com.example.frisbeetraining.ui.schedule
 
-import android.widget.Toast
+import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.DirectionsRun
+import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.health.connect.client.PermissionController
 import androidx.lifecycle.viewmodel.compose.viewModel
-import androidx.work.Constraints
-import androidx.work.ExistingWorkPolicy
-import androidx.work.NetworkType
-import androidx.work.OneTimeWorkRequestBuilder
-import androidx.work.WorkInfo
-import androidx.work.WorkManager
+import androidx.work.*
 import com.example.frisbeetraining.data.sync.SyncPrefs
 import com.example.frisbeetraining.data.sync.SyncWorker
+import com.example.frisbeetraining.domain.CalendarEngine
+import com.example.frisbeetraining.domain.DailyMission
+import com.example.frisbeetraining.domain.EventType
+import com.example.frisbeetraining.domain.FrisbeeEvent
+import com.example.frisbeetraining.domain.MissionType
+import com.example.frisbeetraining.domain.ReadinessLevel
+import com.example.frisbeetraining.domain.SportsScienceEngine
+import com.example.frisbeetraining.domain.Team
+import com.example.frisbeetraining.domain.TrainingEngine
+import com.example.frisbeetraining.domain.WeeklyTraining
 import com.example.frisbeetraining.sensors.HealthConnectManager
 import com.example.frisbeetraining.ui.logger.WorkoutLoggerViewModel
+import com.google.gson.Gson
+import com.google.gson.reflect.TypeToken
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlin.time.Duration.Companion.milliseconds
 import java.time.Instant
+import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
-
-data class TrainingPhase(val phaseNumber: Int, val title: String, val dates: String, val goal: String, val isCurrent: Boolean = false)
-
-val macrocycles = listOf(
-    TrainingPhase(1, "Force Base & Tissue Resilience", "Oct - Dec", "Build structural tolerance for heavy indoor cutting and eccentric braking strength.", isCurrent = true),
-    TrainingPhase(2, "Max Strength & Raw Velocity", "Dec - Jan", "Absolute strength peak and max velocity speed mechanics. No academic load."),
-    TrainingPhase(3, "Explosive Power & COD", "Jan - Mar", "Convert raw strength into RFD. Focus on plant-and-cut mechanics."),
-    TrainingPhase(4, "RSA & Power Endurance", "Mar - Apr", "Condition the body to repeat explosive efforts without accumulating debilitating fatigue.")
-)
+import java.time.temporal.ChronoUnit
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ScheduleScreen(
     viewModel: WorkoutLoggerViewModel = viewModel(),
-    onOpenSettings: () -> Unit = {}
-) {
+    onOpenSettings: () -> Unit = {},
+    onOpenMission: (DailyMission, com.example.frisbeetraining.data.local.entity.WorkoutEntity?) -> Unit = { _, _ -> }) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
     val healthConnectManager = remember { HealthConnectManager(context) }
     val prefs = remember { SyncPrefs(context) }
     val workManager = remember { WorkManager.getInstance(context) }
+    val gson = remember { Gson() }
 
-    // 1. LIVE NETWORK INDICATOR
+    // --- LOAD DYNAMIC PREFERENCES ---
+    val weeklyTrainings by remember {
+        mutableStateOf(
+            try {
+                val json = prefs.prefs.getString("WEEKLY_SCHEDULE", "[]")
+                val type = object : TypeToken<List<WeeklyTraining>>() {}.type
+                gson.fromJson<List<WeeklyTraining>>(json, type) ?: emptyList()
+            } catch (_: Exception) { emptyList() }
+        )
+    }
+
+    val exerciseSwaps by remember {
+        mutableStateOf(
+            try {
+                val json = prefs.prefs.getString("EXERCISE_SWAPS", "{}")
+                val type = object : TypeToken<Map<String, String>>() {}.type
+                gson.fromJson<Map<String, String>>(json, type) ?: emptyMap()
+            } catch (_: Exception) { emptyMap() }
+        )
+    }
+
+    // --- TELEMETRY INDICATORS ---
     val workInfos by workManager.getWorkInfosForUniqueWorkFlow("MASTER_SYNC_JOB").collectAsState(initial = emptyList())
     val activeSync = workInfos.firstOrNull()
-
     var syncStatusText by remember { mutableStateOf("Idle") }
+
     LaunchedEffect(activeSync?.state) {
         syncStatusText = when (activeSync?.state) {
             WorkInfo.State.ENQUEUED -> "Waiting for Network..."
@@ -68,15 +98,11 @@ fun ScheduleScreen(
         }
     }
 
-    // 2. LIVE SYNC TIME LISTENER
     var lastSyncTimestamp by remember { mutableStateOf(prefs.getLastSyncTimestamp()) }
     var lastSyncDisplay by remember { mutableStateOf("Checking...") }
-
     val listener = remember {
         android.content.SharedPreferences.OnSharedPreferenceChangeListener { sharedPrefs, key ->
-            if (key == "LAST_SYNC_TIME") {
-                lastSyncTimestamp = sharedPrefs.getString(key, "1970-01-01T00:00:00.000Z") ?: "1970-01-01T00:00:00.000Z"
-            }
+            if (key == "LAST_SYNC_TIME") lastSyncTimestamp = sharedPrefs.getString(key, "1970-01-01T00:00:00.000Z") ?: "1970-01-01T00:00:00.000Z"
         }
     }
 
@@ -86,56 +112,57 @@ fun ScheduleScreen(
     }
 
     LaunchedEffect(lastSyncTimestamp) {
-        if (lastSyncTimestamp.startsWith("1970")) {
-            lastSyncDisplay = "Never Synced"
-        } else {
+        if (lastSyncTimestamp.startsWith("1970")) lastSyncDisplay = "Never Synced"
+        else {
             try {
                 val formatter = DateTimeFormatter.ofPattern("MMM dd, HH:mm:ss").withZone(ZoneId.systemDefault())
                 lastSyncDisplay = formatter.format(Instant.parse(lastSyncTimestamp))
-            } catch (e: Exception) {
-                lastSyncDisplay = "Unknown"
-            }
+            } catch (_: Exception) { lastSyncDisplay = "Unknown" }
         }
     }
 
+    // --- DATA FETCHING ---
     var permissionsChecked by remember { mutableStateOf(false) }
     var permissionsGranted by remember { mutableStateOf(false) }
+    var upcomingEvents by remember { mutableStateOf<List<FrisbeeEvent>>(emptyList()) }
+    val recentMetrics by viewModel.recentHealthMetrics.collectAsState()
 
     val permissionLauncher = rememberLauncherForActivityResult(PermissionController.createRequestPermissionResultContract()) { granted ->
         if (granted.containsAll(healthConnectManager.permissions)) {
             permissionsGranted = true
             coroutineScope.launch {
-                val data = healthConnectManager.readYesterdayMetrics()
-                if (data != null) viewModel.saveHealthMetrics(data.rhr, data.sleepMinutes, data.activeCalories)
+                val data = healthConnectManager.syncHistoricalData(14)
+                if (data.isNotEmpty()) viewModel.backfillHealthMetrics(data)
             }
         }
     }
 
-    // THE MISSING LAUNCHED EFFECT: Fixes flashing button & triggers auto-sync!
     LaunchedEffect(Unit) {
         if (healthConnectManager.hasAllPermissions()) {
             permissionsGranted = true
-            val data = healthConnectManager.readYesterdayMetrics()
-            if (data != null) viewModel.saveHealthMetrics(data.rhr, data.sleepMinutes, data.activeCalories)
+            val data = healthConnectManager.syncHistoricalData(14)
+            if (data.isNotEmpty()) viewModel.backfillHealthMetrics(data)
         }
         permissionsChecked = true
 
-        val syncReq = OneTimeWorkRequestBuilder<SyncWorker>()
-            .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
-            .build()
-        workManager.enqueueUniqueWork("MASTER_SYNC_JOB", ExistingWorkPolicy.REPLACE, syncReq)
+        if (ContextCompat.checkSelfPermission(context, android.Manifest.permission.READ_CALENDAR) == PackageManager.PERMISSION_GRANTED) {
+            withContext(Dispatchers.IO) {
+                upcomingEvents = CalendarEngine.fetchUpcomingFrisbeeEvents(context)
+            }
+        }
+
+        val syncReq = OneTimeWorkRequestBuilder<SyncWorker>().setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()).build()
+        workManager.enqueueUniqueWork("MASTER_SYNC_JOB", ExistingWorkPolicy.APPEND_OR_REPLACE, syncReq)
     }
 
-    // 3. PULL TO REFRESH
+    // --- PULL TO REFRESH ---
     var isRefreshing by remember { mutableStateOf(false) }
     val onRefresh: () -> Unit = {
         isRefreshing = true
         coroutineScope.launch {
-            val syncReq = OneTimeWorkRequestBuilder<SyncWorker>()
-                .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
-                .build()
-            workManager.enqueueUniqueWork("MASTER_SYNC_JOB", ExistingWorkPolicy.REPLACE, syncReq)
-            delay(1500) // Visual buffer
+            val syncReq = OneTimeWorkRequestBuilder<SyncWorker>().setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()).build()
+            workManager.enqueueUniqueWork("MASTER_SYNC_JOB", ExistingWorkPolicy.APPEND_OR_REPLACE, syncReq)
+            delay(1500.milliseconds)
             isRefreshing = false
         }
     }
@@ -143,16 +170,15 @@ fun ScheduleScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                windowInsets = WindowInsets(0.dp),
                 title = { Text("GB U24 Pathway", fontWeight = FontWeight.Bold) },
-                actions = { Button(onClick = onOpenSettings) { Text("Settings") } },
+                actions = { Button(onClick = onOpenSettings, colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.secondary)) { Text("Settings") } },
+                windowInsets = WindowInsets(0.dp),
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
             )
         }
     ) { innerPadding ->
         Column(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
 
-            // --- LIVE TELEMETRY BAR ---
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -171,77 +197,54 @@ fun ScheduleScreen(
                 }
             }
 
-            // --- MAIN LIST WITH PULL TO REFRESH ---
-            // ... inside your PullToRefreshBox ...
-            PullToRefreshBox(
-                isRefreshing = isRefreshing,
-                onRefresh = onRefresh,
-                modifier = Modifier.fillMaxSize()
-            ) {
-                LazyColumn(
-                    contentPadding = PaddingValues(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp),
-                    modifier = Modifier.fillMaxSize()
-                ) {
-                    if (permissionsChecked && !permissionsGranted) {
-                        item {
-                            Button(
-                                onClick = { permissionLauncher.launch(healthConnectManager.permissions) },
-                                modifier = Modifier.fillMaxWidth().height(56.dp)
-                            ) { Text("Authorize Pixel Watch Sync") }
-                        }
-                    }
+                    // --- 7-DAY HORIZON LOOP ---
+                    val readiness = SportsScienceEngine.evaluateReadiness(recentMetrics)
+                    val pastWorkouts by viewModel.activeWorkouts.collectAsState()
 
-                    item {
-                        Text("TODAY'S MISSION", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Black, color = MaterialTheme.colorScheme.primary)
-                    }
-
-                    // --- THE DAILY MISSION CARD ---
-                    item {
-                        val recentMetrics by viewModel.recentHealthMetrics.collectAsState()
-                        val readiness = com.example.frisbeetraining.domain.SportsScienceEngine.evaluateReadiness(recentMetrics)
-
-                        // Native Calendar Fetch!
-                        var daysUntilEvent by remember { mutableStateOf<Int?>(null) }
-                        LaunchedEffect(Unit) {
-                            // Only try to read the calendar if the user granted permission on the Schedule tab!
-                            if (androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.READ_CALENDAR) == android.content.pm.PackageManager.PERMISSION_GRANTED) {
-                                val events = com.example.frisbeetraining.domain.CalendarEngine.fetchUpcomingFrisbeeEvents(context)
-                                daysUntilEvent = events.firstOrNull()?.daysAway
-                            }
-                        }
-
-                        val todayMission = com.example.frisbeetraining.domain.TrainingEngine.getTodaysMission(
-                            readiness = readiness,
-                            daysUntilNextTournament = daysUntilEvent
-                        )
-
-                        Card(
-                            modifier = Modifier.fillMaxWidth(),
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
+                    PullToRefreshBox(isRefreshing = isRefreshing, onRefresh = onRefresh, modifier = Modifier.fillMaxSize()) {
+                        LazyColumn(
+                            contentPadding = PaddingValues(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(16.dp),
+                            modifier = Modifier.fillMaxSize()
                         ) {
-                            Column(modifier = Modifier.padding(20.dp)) {
-                                Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                                    Text("Phase ${todayMission.phase}", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
-                                    Text(todayMission.type.name, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
-                                }
-                                Spacer(modifier = Modifier.height(8.dp))
-                                Text(todayMission.title, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Black)
-                                Spacer(modifier = Modifier.height(8.dp))
-                                Text(todayMission.description, style = MaterialTheme.typography.bodyMedium)
-
-                                if (todayMission.exercises.isNotEmpty()) {
-                                    Spacer(modifier = Modifier.height(16.dp))
-                                    Text("Regiment:", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelLarge)
-                                    todayMission.exercises.forEach { ex ->
-                                        Text("• ${ex.name} (${ex.targetReps})", style = MaterialTheme.typography.bodySmall)
+                            if (permissionsChecked && !permissionsGranted) {
+                                item {
+                                    Button(onClick = { permissionLauncher.launch(healthConnectManager.permissions) }, modifier = Modifier.fillMaxWidth().height(56.dp)) {
+                                        Text("Authorize Pixel Watch Sync")
                                     }
                                 }
                             }
-                        }
-                    }
 
-                    // Leave space for bottom nav
+                            for (i in 0..6) {
+                                item {
+                                    val targetDate = LocalDate.now().plusDays(i.toLong())
+
+                                    val nextEvent = upcomingEvents.firstOrNull {
+                                        (it.type == EventType.TOURNAMENT || it.type == EventType.TRIAL) && !it.date.isBefore(targetDate)
+                                    }
+                                    val daysUntilNextTournament = nextEvent?.let { ChronoUnit.DAYS.between(targetDate, it.date).toInt() }
+
+                                    val dayReadiness = if (i == 0) readiness else ReadinessLevel.NORMAL
+                                    val mission = TrainingEngine.getTodaysMission(targetDate, dayReadiness, daysUntilNextTournament, weeklyTrainings, exerciseSwaps, null, pastWorkouts)
+
+                                    val isToday = i == 0
+                                    val headerText = if (isToday) "TODAY'S MISSION" else targetDate.format(DateTimeFormatter.ofPattern("EEEE, MMM dd")).uppercase()
+
+                                    // NEW: Did we already complete this day's mission?
+                                    val existingWorkout = pastWorkouts.find {
+                                        val wDate = it.workoutDate.toInstant().atZone(ZoneId.systemDefault()).toLocalDate()
+                                        wDate == targetDate
+                                    }
+
+                                    MissionCard(
+                                        mission = mission,
+                                        isToday = isToday,
+                                        dateLabel = headerText,
+                                        isCompleted = existingWorkout != null, // <--- NEW PARAMETER
+                                        onClick = { onOpenMission(mission, existingWorkout) } // <--- Pass it back!
+                                    )
+                                }
+                            }
                     item { Spacer(modifier = Modifier.height(80.dp)) }
                 }
             }
@@ -250,18 +253,54 @@ fun ScheduleScreen(
 }
 
 @Composable
-fun PhaseCard(phase: TrainingPhase) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        elevation = CardDefaults.cardElevation(defaultElevation = if (phase.isCurrent) 8.dp else 2.dp),
-        colors = CardDefaults.cardColors(containerColor = if (phase.isCurrent) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant)
-    ) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Text("PHASE ${phase.phaseNumber}: ${phase.title}", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-            Spacer(modifier = Modifier.height(4.dp))
-            Text(phase.dates, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
+fun MissionCard(mission: DailyMission, isToday: Boolean, dateLabel: String, isCompleted: Boolean, onClick: () -> Unit) {
+    val (bgColor, textColor) = when (mission.team) {
+        Team.SHEFFIELD_STEAL -> Pair(Color(0xFF8B0000), Color.White)
+        Team.OXFORD_UNI -> Pair(Color(0xFF002147), Color.White)
+        Team.OXFORD_TOWN -> Pair(Color(0xFFFFB3B3), Color(0xFF4A0000))
+        Team.GB -> Pair(Color(0xFF00247D), Color.White)
+        else -> {
+            if (isToday) Pair(MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.onPrimaryContainer)
+            else Pair(MaterialTheme.colorScheme.surfaceVariant, MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+
+    // MAP THE ICON!
+    val typeIcon = when (mission.type) {
+        MissionType.GYM -> Icons.Default.FitnessCenter
+        MissionType.RECOVERY -> Icons.Default.Bedtime
+        MissionType.FIELD -> Icons.AutoMirrored.Filled.DirectionsRun
+        MissionType.TEAM_TRAINING -> Icons.Default.Groups
+        MissionType.TOURNAMENT -> Icons.Default.EmojiEvents
+    }
+
+    Card(modifier = Modifier.fillMaxWidth().clickable { onClick() }, colors = CardDefaults.cardColors(containerColor = bgColor)) {
+        Column(modifier = Modifier.padding(if (isToday) 20.dp else 16.dp)) {
+            Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+
+                // ADD THE GREEN CHECKMARK!
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(dateLabel, style = MaterialTheme.typography.labelLarge, color = if (isToday) textColor else textColor.copy(alpha = 0.7f), fontWeight = FontWeight.Black)
+                    if (isCompleted) {
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Icon(Icons.Default.CheckCircle, contentDescription = "Completed", tint = Color(0xFF4ADE80), modifier = Modifier.size(16.dp))
+                    }
+                }
+
+                Icon(typeIcon, contentDescription = mission.type.name, tint = textColor, modifier = Modifier.size(24.dp))
+            }
             Spacer(modifier = Modifier.height(8.dp))
-            Text(phase.goal, style = MaterialTheme.typography.bodyMedium)
+            Text(mission.title, style = if (isToday) MaterialTheme.typography.headlineMedium else MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Black, color = textColor)
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(mission.description, style = MaterialTheme.typography.bodyMedium, color = textColor.copy(alpha = 0.8f))
+
+            if (mission.exercises.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(16.dp))
+                Text("Regiment:", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelLarge, color = textColor)
+                mission.exercises.forEach { ex ->
+                    Text("• ${ex.name} (${ex.targetReps})", style = MaterialTheme.typography.bodySmall, color = textColor)
+                }
+            }
         }
     }
 }

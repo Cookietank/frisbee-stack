@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.firstOrNull
 import java.util.Date
 import java.util.UUID
 
@@ -69,16 +70,22 @@ class WorkoutLoggerViewModel(application: Application) : AndroidViewModel(applic
         }
     }
 
-    fun saveHealthMetrics(rhr: Int?, sleepMinutes: Int?, calories: Int?) {
+    fun backfillHealthMetrics(metrics: List<com.example.frisbeetraining.sensors.DailyHealthData>) {
         viewModelScope.launch {
-            val newMetric = com.example.frisbeetraining.data.local.entity.HealthMetricEntity(
-                id = UUID.randomUUID().toString(),
-                metricDate = Date(),
-                restingHeartRate = rhr,
-                sleepMinutes = sleepMinutes,
-                activeCalories = calories
-            )
-            dao.upsertHealthMetric(newMetric)
+            metrics.forEach { data ->
+                val dateStr = data.date.toString()
+                val metricId = "metric_$dateStr" // Deterministic ID ensures we OVERWRITE today's row, not duplicate it!
+
+                val newMetric = com.example.frisbeetraining.data.local.entity.HealthMetricEntity(
+                    id = metricId,
+                    metricDate = java.sql.Date.valueOf(dateStr),
+                    restingHeartRate = data.rhr,
+                    sleepMinutes = data.sleepMinutes,
+                    activeCalories = data.activeCalories,
+                    updatedAt = Date()
+                )
+                dao.upsertHealthMetric(newMetric)
+            }
             triggerSync()
         }
     }
@@ -86,33 +93,52 @@ class WorkoutLoggerViewModel(application: Application) : AndroidViewModel(applic
     private fun triggerSync() {
         val syncConstraints = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
         val syncRequest = OneTimeWorkRequestBuilder<SyncWorker>().setConstraints(syncConstraints).build()
-        workManager.enqueueUniqueWork("MASTER_SYNC_JOB", ExistingWorkPolicy.REPLACE, syncRequest)
+        workManager.enqueueUniqueWork("MASTER_SYNC_JOB", ExistingWorkPolicy.APPEND_OR_REPLACE, syncRequest)
     }
-    // --- APP-LED STRUCTURED WORKOUT SAVING ---
-    // Takes the DailyMission and a list of sets the user typed in, and saves them all at once.
-    fun saveStructuredWorkout(mission: com.example.frisbeetraining.domain.DailyMission, rpe: Int, loggedSets: List<com.example.frisbeetraining.data.local.entity.ExerciseSetEntity>) {
-        viewModelScope.launch {
-            val workoutId = UUID.randomUUID().toString()
+    // Fetch PB from SQLite
+    suspend fun getPbForExercise(name: String): Float? {
+        return dao.getMaxWeightForExercise(name)
+    }
 
-            // 1. Save the Workout Header
+    // Save the entire completed mission
+    fun saveStructuredWorkout(
+        mission: com.example.frisbeetraining.domain.DailyMission,
+        rpe: Int,
+        notes: String,
+        loggedSets: List<com.example.frisbeetraining.data.local.entity.ExerciseSetEntity>,
+        existingWorkoutId: String? = null // <--- NEW PARAMETER
+    ) {
+        viewModelScope.launch {
+            val workoutId = existingWorkoutId ?: UUID.randomUUID().toString()
+
             val newWorkout = WorkoutEntity(
                 id = workoutId,
                 phase = mission.phase,
                 name = mission.title,
                 workoutDate = Date(),
                 rpe = rpe,
-                notes = "App-Led Mission Completed"
+                notes = notes,
+                updatedAt = Date()
             )
             dao.upsertWorkout(newWorkout)
 
-            // 2. Map the generated workoutId to the sets and save them
-            val setsToSave = loggedSets.map { it.copy(workoutSessionId = workoutId) }
+            // If we are EDITING, soft-delete the old sets so we can replace them securely!
+            if (existingWorkoutId != null) {
+                dao.softDeleteSetsForWorkout(existingWorkoutId)
+            }
+
+            // Link all sets to this workout and save them
+            val setsToSave = loggedSets.map { it.copy(workoutSessionId = workoutId, updatedAt = Date()) }
             for (set in setsToSave) {
                 dao.upsertExerciseSet(set)
             }
 
-            // 3. Trigger Sync
             triggerSync()
         }
+    }
+
+    // ADD THIS HELPER FUNCTION to fetch sets when we open the edit screen
+    suspend fun getSetsForWorkoutSync(workoutId: String): List<com.example.frisbeetraining.data.local.entity.ExerciseSetEntity> {
+        return dao.getSetsForWorkout(workoutId).firstOrNull() ?: emptyList()
     }
 }

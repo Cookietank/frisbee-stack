@@ -11,14 +11,12 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.List
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Star
-import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -38,9 +36,10 @@ import com.example.frisbeetraining.domain.DailyCoachWorker
 import com.example.frisbeetraining.ui.calendar.CalendarScreen
 import com.example.frisbeetraining.ui.gamification.GamificationScreen
 import com.example.frisbeetraining.ui.logger.HistoryScreen
-import com.example.frisbeetraining.ui.logger.WorkoutLoggerScreen
+import com.example.frisbeetraining.ui.logger.MissionDetailScreen
 import com.example.frisbeetraining.ui.schedule.ScheduleScreen
 import com.example.frisbeetraining.ui.settings.SettingsScreen
+import com.example.frisbeetraining.domain.DailyMission
 
 import com.example.frisbeetraining.ui.targets.GoldenTargetsScreen
 import com.example.frisbeetraining.ui.theme.FrisbeeTrainingTheme
@@ -58,7 +57,7 @@ class MainActivity : ComponentActivity() {
         workManager.enqueueUniquePeriodicWork(
             "DAILY_COACH",
             ExistingPeriodicWorkPolicy.KEEP,
-            coachRequest
+            coachRequest,
         )
 
         setContent {
@@ -81,19 +80,9 @@ class MainActivity : ComponentActivity() {
                 }
 
                 Scaffold(
-                    floatingActionButton = {
-                        if (currentScreen == "home" || currentScreen == "history") {
-                            FloatingActionButton(
-                                onClick = { currentScreen = "logger" },
-                                containerColor = MaterialTheme.colorScheme.primary
-                            ) {
-                                Icon(Icons.Default.Add, contentDescription = "Log Workout")
-                            }
-                        }
-                    },
                     bottomBar = {
                         // Hide bottom navigation when actively logging a workout or in settings
-                        if (currentScreen != "logger" && currentScreen != "settings") {
+                        if ((currentScreen != "logger") && (currentScreen != "settings")) {
                             NavigationBar {
                                 NavigationBarItem(
                                     icon = { Icon(Icons.Default.Home, contentDescription = "Home") },
@@ -108,7 +97,7 @@ class MainActivity : ComponentActivity() {
                                     onClick = { currentScreen = "targets" }
                                 )
                                 NavigationBarItem(
-                                    icon = { Icon(Icons.Default.List, contentDescription = "History") },
+                                    icon = { Icon(Icons.AutoMirrored.Filled.List, contentDescription = "History") },
                                     label = { Text("History", maxLines = 1) },
                                     selected = currentScreen == "history",
                                     onClick = { currentScreen = "history" }
@@ -120,8 +109,8 @@ class MainActivity : ComponentActivity() {
                                     onClick = { currentScreen = "health" }
                                 )
                                 NavigationBarItem(
-                                    icon = { Icon(Icons.Default.DateRange, contentDescription = "Schedule") },
-                                    label = { Text("Schedule", maxLines = 1) },
+                                    icon = { Icon(Icons.Default.DateRange, contentDescription = "Calendar") },
+                                    label = { Text("Calendar", maxLines = 1) }, // WAS: Schedule
                                     selected = currentScreen == "calendar",
                                     onClick = { currentScreen = "calendar" }
                                 )
@@ -131,14 +120,31 @@ class MainActivity : ComponentActivity() {
                 ) { innerPadding ->
                     // Main Routing Box
                     Box(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
+                        var activeMission by remember { mutableStateOf<com.example.frisbeetraining.domain.DailyMission?>(null) }
+                        // ADD THE EXISTING WORKOUT TRACKER:
+                        var activeExistingWorkout by remember { mutableStateOf<com.example.frisbeetraining.data.local.entity.WorkoutEntity?>(null) }
+
                         when (currentScreen) {
-                            "home" -> ScheduleScreen(onOpenSettings = { currentScreen = "settings" })
+                            "home" -> ScheduleScreen(
+                                onOpenSettings = { currentScreen = "settings" },
+                                onOpenMission = { mission, existingWk ->
+                                    activeMission = mission
+                                    activeExistingWorkout = existingWk // Capture it!
+                                    currentScreen = "mission_detail"
+                                }
+                            )
+                            "mission_detail" -> activeMission?.let { mission ->
+                                MissionDetailScreen(
+                                    mission = mission,
+                                    existingWorkout = activeExistingWorkout, // Pass it down!
+                                    onBackNav = { currentScreen = "home" }
+                                )
+                            }
                             "targets" -> GoldenTargetsScreen()
                             "history" -> HistoryScreen()
                             "health" -> GamificationScreen(onBackNav = { currentScreen = "home" })
                             "calendar" -> CalendarScreen()
                             "settings" -> SettingsScreen(onBackNav = { currentScreen = "home" })
-                            "logger" -> WorkoutLoggerScreen(onBackNav = { currentScreen = "home" })
                         }
                     }
                 }

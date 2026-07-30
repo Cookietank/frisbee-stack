@@ -1,18 +1,15 @@
 package com.example.frisbeetraining.data.remote
 
-import com.example.frisbeetraining.data.local.entity.ExerciseSetEntity
-import com.example.frisbeetraining.data.local.entity.GamificationEntity
-import com.example.frisbeetraining.data.local.entity.HealthMetricEntity
-import com.example.frisbeetraining.data.local.entity.NutritionEntity
-import com.example.frisbeetraining.data.local.entity.WorkoutEntity
+import com.example.frisbeetraining.data.local.entity.*
 
-// This matches the exact JSON expected by our Node.js POST /push route
 data class SyncPayload(
     val workouts: List<WorkoutEntity> = emptyList(),
     val sets: List<ExerciseSetEntity> = emptyList(),
     val healthMetrics: List<HealthMetricEntity> = emptyList(),
     val nutritionLogs: List<NutritionEntity> = emptyList(),
-    val gamificationProfiles: List<GamificationEntity> = emptyList()
+    val gamificationProfiles: List<GamificationEntity> = emptyList(),
+    val goldenTargets: List<GoldenTargetEntity> = emptyList(),  // NEW
+    val calendarEvents: List<CalendarEventEntity> = emptyList() // NEW
 )
 
 data class SyncPullResponse(
