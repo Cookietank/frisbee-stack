@@ -12,10 +12,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AddCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Error
+import androidx.compose.material.icons.filled.Image
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
@@ -35,6 +38,16 @@ import kotlinx.coroutines.launch
 import java.util.Date
 import java.util.UUID
 import kotlin.math.roundToInt
+import android.os.Build
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import coil.ImageLoader
+import coil.compose.AsyncImage
+import coil.decode.GifDecoder
+import coil.decode.ImageDecoderDecoder
+import coil.request.ImageRequest
+import coil.util.DebugLogger
+import android.util.Log
 
 // Immutable state for the fastest possible UI updates
 data class DraftSet(val id: String = UUID.randomUUID().toString(), val weight: String = "", val reps: String = "")
@@ -52,6 +65,19 @@ fun MissionDetailScreen(
     val gson = remember { Gson() }
     val coroutineScope = rememberCoroutineScope()
     val focusManager = LocalFocusManager.current
+    val imageLoader = remember {
+        ImageLoader.Builder(context)
+            .components {
+                if (Build.VERSION.SDK_INT >= 28) {
+                    add(ImageDecoderDecoder.Factory())
+                } else {
+                    add(GifDecoder.Factory())
+                }
+            }
+            .crossfade(true)
+            .logger(DebugLogger())
+            .build()
+    }
 
     // --- STATE MANAGEMENT ---
     var rpeString by remember { mutableStateOf(existingWorkout?.rpe?.toString() ?: prefs.getString("DRAFT_RPE", "5") ?: "5") }
@@ -150,12 +176,16 @@ fun MissionDetailScreen(
                 Text("Coaching Regiment", fontWeight = FontWeight.Black, style = MaterialTheme.typography.titleLarge)
 
                 mission.exercises.forEach { ex ->
-                    val currentExName = swaps[ex.name] ?: ex.name
-                    val originalName = swaps.entries.find { it.value == currentExName }?.key ?: currentExName
-                    val info = ExerciseLibrary.getInfo(originalName)
+                    val templateName = ex.name
+                    val currentExName = swaps[templateName] ?: templateName
+                    val info = ExerciseLibrary.getInfo(currentExName)
+                    val templateInfo = ExerciseLibrary.getInfo(templateName)
 
                     var pb by remember { mutableStateOf<Float?>(null) }
                     LaunchedEffect(currentExName) { pb = viewModel.getPbForExercise(currentExName) }
+
+                    var oneRm by remember { mutableStateOf<Float?>(null) }
+                    LaunchedEffect(currentExName) { oneRm = viewModel.getEstimated1Rm(currentExName) }
 
                     if (!draftSetsMap.containsKey(currentExName)) draftSetsMap[currentExName] = listOf(DraftSet())
 
@@ -165,34 +195,86 @@ fun MissionDetailScreen(
                             Row(horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                                 Text(currentExName, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary, modifier = Modifier.weight(1f))
 
-                                if (info.alternatives.isNotEmpty()) {
+                                // The Swap button is anchored to the TEMPLATE exercise's alternatives!
+                                if (templateInfo.alternatives.isNotEmpty()) {
                                     var expanded by remember { mutableStateOf(false) }
                                     Box {
                                         TextButton(onClick = { expanded = true }) { Text("Swap ▼", style = MaterialTheme.typography.labelSmall) }
                                         DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-                                            DropdownMenuItem(text = { Text("Original: $originalName") }, onClick = {
-                                                val newMap = swaps.toMutableMap(); newMap.remove(originalName)
-                                                swaps = newMap; prefs.edit { putString("EXERCISE_SWAPS", gson.toJson(newMap)) }
-                                                val existingSets = draftSetsMap[currentExName] ?: listOf(DraftSet())
-                                                draftSetsMap.remove(currentExName)
-                                                draftSetsMap[originalName] = existingSets
-                                                saveDraftsAsync()
-                                                expanded = false
-                                            })
-                                            info.alternatives.forEach { alt ->
-                                                DropdownMenuItem(text = { Text(alt) }, onClick = {
-                                                    val newMap = swaps.toMutableMap(); newMap[originalName] = alt
-                                                    swaps = newMap; prefs.edit { putString("EXERCISE_SWAPS", gson.toJson(newMap)) }
+
+                                            DropdownMenuItem(
+                                                text = {
+                                                    Text(
+                                                        "Original: $templateName",
+                                                        color = if (currentExName == templateName) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                                        fontWeight = if (currentExName == templateName) FontWeight.Bold else FontWeight.Normal
+                                                    )
+                                                },
+                                                onClick = {
+                                                    val newMap = swaps.toMutableMap()
+                                                    newMap.remove(templateName)
+                                                    swaps = newMap
+                                                    prefs.edit { putString("EXERCISE_SWAPS", gson.toJson(newMap)) }
+                                                    
                                                     val existingSets = draftSetsMap[currentExName] ?: listOf(DraftSet())
                                                     draftSetsMap.remove(currentExName)
-                                                    draftSetsMap[alt] = existingSets
+                                                    draftSetsMap[templateName] = existingSets
                                                     saveDraftsAsync()
                                                     expanded = false
-                                                })
+                                                }
+                                            )
+
+                                            templateInfo.alternatives.forEach { alt ->
+                                                DropdownMenuItem(
+                                                    text = {
+                                                        Text(
+                                                            alt,
+                                                            color = if (currentExName == alt) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                                            fontWeight = if (currentExName == alt) FontWeight.Bold else FontWeight.Normal
+                                                        )
+                                                    },
+                                                    onClick = {
+                                                        val newMap = swaps.toMutableMap()
+                                                        newMap[templateName] = alt
+                                                        swaps = newMap
+                                                        prefs.edit { putString("EXERCISE_SWAPS", gson.toJson(newMap)) }
+
+                                                        val existingSets = draftSetsMap[currentExName] ?: listOf(DraftSet())
+                                                        draftSetsMap.remove(currentExName)
+                                                        draftSetsMap[alt] = existingSets
+                                                        saveDraftsAsync()
+                                                        expanded = false
+                                                    }
+                                                )
                                             }
                                         }
                                     }
                                 }
+                            }
+
+                            if (info.gifUrl.isNotBlank()) {
+                                AsyncImage(
+                                    model = ImageRequest.Builder(LocalContext.current)
+                                        .data(info.gifUrl)
+                                        .crossfade(true)
+                                        .listener(
+                                            onStart = { Log.d("COIL_DEBUG", "Starting load: ${info.gifUrl}") },
+                                            onSuccess = { _, _ -> Log.d("COIL_DEBUG", "Success: ${info.gifUrl}") },
+                                            onError = { _, result -> Log.e("COIL_DEBUG", "Error: ${info.gifUrl}", result.throwable) }
+                                        )
+                                        .build(),
+                                    imageLoader = imageLoader,
+                                    contentDescription = "Exercise Demonstration",
+                                    placeholder = rememberVectorPainter(Icons.Default.Image),
+                                    error = rememberVectorPainter(Icons.Default.Error),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(200.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                                        .padding(vertical = 8.dp),
+                                    contentScale = androidx.compose.ui.layout.ContentScale.Fit
+                                )
                             }
 
                             Text("Goal: ${ex.targetReps}", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodyMedium)

@@ -38,7 +38,7 @@ class DailyCoachWorker(
             )
         }
 
-        // 2. Evening Accountability
+        // 2. Evening Accountability (Between 7 PM and 9 PM)
         if (eveningEnabled && hour in 19..21) {
             val dao = AppDatabase.getDatabase(context).frisbeeDao()
             val activeWorkouts = dao.getAllActiveWorkouts().firstOrNull() ?: emptyList()
@@ -49,9 +49,27 @@ class DailyCoachWorker(
             }
 
             if (!loggedToday) {
+                // THE PENALTY: Deduct 50 XP and reset the streak!
+                val currentProfile = dao.getGamificationProfile().firstOrNull()
+                if (currentProfile != null) {
+                    val penalizedProfile = currentProfile.copy(
+                        currentXp = maxOf(0, currentProfile.currentXp - 50),
+                        currentStreak = 0, // Streak broken!
+                        updatedAt = java.util.Date()
+                    )
+                    dao.upsertGamification(penalizedProfile)
+
+                    // Force the penalty to sync to the PC immediately
+                    val workManager = androidx.work.WorkManager.getInstance(context)
+                    val syncReq = androidx.work.OneTimeWorkRequestBuilder<com.example.frisbeetraining.data.sync.SyncWorker>()
+                        .setConstraints(androidx.work.Constraints.Builder().setRequiredNetworkType(androidx.work.NetworkType.CONNECTED).build())
+                        .build()
+                    workManager.enqueueUniqueWork("MASTER_SYNC_JOB", androidx.work.ExistingWorkPolicy.APPEND_OR_REPLACE, syncReq)
+                }
+
                 sendNotification(
-                    title = "Incomplete Mission!",
-                    message = "You haven't logged '${mission.title}' yet. Stay disciplined for the GB U24 Pathway."
+                    title = "Streak Broken (-50 XP)",
+                    message = "You didn't log '${mission.title}' today. Discipline is the only way to the GB squad. Rest up and hit it tomorrow."
                 )
             }
         }
@@ -75,14 +93,14 @@ class DailyCoachWorker(
         val pendingIntent = PendingIntent.getActivity(context, 0, intent, PendingIntent.FLAG_IMMUTABLE)
 
         val builder = NotificationCompat.Builder(context, channelId)
-            .setSmallIcon(android.R.drawable.ic_popup_reminder) // Default Android icon
+            // FIX: Use your brand new custom notification silhouette!
+            .setSmallIcon(R.drawable.ic_notification_frisbee)
             .setContentTitle(title)
             .setContentText(message)
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
             .setContentIntent(pendingIntent)
             .setAutoCancel(true)
 
-        // Use a static ID (1) so we just update the same notification rather than spamming the user
         notificationManager.notify(1, builder.build())
     }
 }

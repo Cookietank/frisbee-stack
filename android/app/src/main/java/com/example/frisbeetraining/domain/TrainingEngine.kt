@@ -57,10 +57,11 @@ object TrainingEngine {
         date: LocalDate = LocalDate.now(),
         readiness: ReadinessLevel = ReadinessLevel.UNKNOWN,
         daysUntilNextTournament: Int? = null,
+        daysUntilGbTrial: Int? = null, // <--- NEW PARAMETER
         weeklyTrainings: List<WeeklyTraining> = emptyList(),
         exerciseSwaps: Map<String, String> = emptyMap(),
         gcalLocation: String? = null,
-        pastWorkouts: List<com.example.frisbeetraining.data.local.entity.WorkoutEntity> = emptyList() // <--- NEW
+        pastWorkouts: List<com.example.frisbeetraining.data.local.entity.WorkoutEntity> = emptyList()
     ): DailyMission {
         val phase = getCurrentPhase(date)
         val dayOfWeek = date.dayOfWeek.value
@@ -179,15 +180,57 @@ object TrainingEngine {
             else -> baseMission
         }
 
-        // 5. APPLY CALENDAR TAPER OVERRIDE
+        // 5. STANDARD TOURNAMENT TAPER
         if (daysUntilNextTournament != null && daysUntilNextTournament in 1..2) {
             finalMission = finalMission.copy(
                 title = "Pre-Tournament Taper",
-                description = "CALENDAR OVERRIDE: You have an event in $daysUntilNextTournament days. Drop heavy volume. CNS priming only.",
-                type = MissionType.RECOVERY, team = Team.NONE, exercises = listOf(ExerciseTemplate("Light Foam Rolling", 1, "10 mins"), ExerciseTemplate("Visualization", 1, "15 mins"))
+                description = "CALENDAR OVERRIDE: You have an event in $daysUntilNextTournament days. Drop heavy volume.",
+                type = MissionType.RECOVERY, team = Team.NONE, exercises = listOf(ExerciseTemplate("Light Foam Rolling", 1, "10 mins"))
             )
         }
-        // 6. APPLY EXERCISE SWAPS (Right before the return statement!)
+
+        // 6. STRICT GB PEAKING ENGINE (T-21 Days)
+        if (daysUntilGbTrial != null) {
+            when (daysUntilGbTrial) {
+                in 1..2 -> {
+                    finalMission = finalMission.copy(
+                        title = "GB Trial Taper",
+                        description = "GB PEAKING (T-$daysUntilGbTrial): Absolute CNS Washout. No volume.",
+                        type = MissionType.RECOVERY, team = Team.NONE, exercises = listOf(ExerciseTemplate("Light Foam Rolling", 1, "10 mins"))
+                    )
+                }
+                in 3..7 -> {
+                    if (finalMission.type == MissionType.GYM) {
+                        finalMission = finalMission.copy(
+                            title = "${finalMission.title} (Peaking Phase)",
+                            description = "GB PEAKING (T-$daysUntilGbTrial): Maintain weight to keep CNS firing, but cut volume drastically.",
+                            exercises = finalMission.exercises.map { it.copy(targetSets = 2, targetReps = "Maintain weight, cut reps in half") }
+                        )
+                    }
+                }
+                in 8..14 -> {
+                    if (finalMission.type == MissionType.FIELD) {
+                        finalMission = finalMission.copy(
+                            title = "GB Benchmark Specificity",
+                            description = "GB PEAKING (T-$daysUntilGbTrial): Overwrite standard COD with exact GB U24 testing standards.",
+                            exercises = listOf(
+                                ExerciseTemplate("30m Sprint", 4, "Max velocity. 3min rest."),
+                                ExerciseTemplate("Pro-Agility (5-10-5)", 3, "Max effort directional change"),
+                                ExerciseTemplate("155s Shuttle", 2, "Target: < 135s")
+                            )
+                        )
+                    }
+                }
+                in 15..21 -> {
+                    if (finalMission.type == MissionType.GYM) {
+                        finalMission = finalMission.copy(
+                            description = "GB PEAKING (T-$daysUntilGbTrial): Final overreaching block. Push RPE to 8.5/9.\n\n" + finalMission.description
+                        )
+                    }
+                }
+            }
+        }
+
         val finalSwappedExercises = finalMission.exercises.map { ex ->
             val swappedName = exerciseSwaps[ex.name] ?: ex.name
             ex.copy(name = swappedName)

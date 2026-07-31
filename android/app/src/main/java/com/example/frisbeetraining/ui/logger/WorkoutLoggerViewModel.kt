@@ -100,6 +100,26 @@ class WorkoutLoggerViewModel(application: Application) : AndroidViewModel(applic
         return dao.getMaxWeightForExercise(name)
     }
 
+    // --- 1RM ESTIMATOR ---
+    suspend fun getEstimated1Rm(exerciseName: String): Float? {
+        val workouts = dao.getAllActiveWorkouts().firstOrNull() ?: emptyList()
+        val allSets = mutableListOf<com.example.frisbeetraining.data.local.entity.ExerciseSetEntity>()
+        for (w in workouts) {
+            allSets.addAll(dao.getSetsForWorkout(w.id).firstOrNull() ?: emptyList())
+        }
+
+        val filteredSets = allSets.filter { it.exerciseName == exerciseName && it.weight != null && it.reps != null }
+
+        if (filteredSets.isEmpty()) return null
+
+        // Brzycki Formula: Weight * (36 / (37 - Reps))
+        val max1Rm = filteredSets.maxOfOrNull {
+            it.weight!! * (36f / (37f - it.reps!!))
+        }
+
+        return max1Rm?.let { kotlin.math.round(it * 10) / 10f } // Round to 1 decimal place
+    }
+
     // Save the entire completed mission
     fun saveStructuredWorkout(
         mission: com.example.frisbeetraining.domain.DailyMission,

@@ -138,6 +138,7 @@ fun ScheduleScreen(
     }
 
     LaunchedEffect(Unit) {
+        coroutineScope.launch { com.example.frisbeetraining.domain.ExerciseLibrary.syncExternalDataset(context) }
         if (healthConnectManager.hasAllPermissions()) {
             permissionsGranted = true
             val data = healthConnectManager.syncHistoricalData(14)
@@ -219,18 +220,39 @@ fun ScheduleScreen(
                                 item {
                                     val targetDate = LocalDate.now().plusDays(i.toLong())
 
+                                    // 1. Normal Tournaments/Games Taper
                                     val nextEvent = upcomingEvents.firstOrNull {
-                                        (it.type == EventType.TOURNAMENT || it.type == EventType.TRIAL) && !it.date.isBefore(targetDate)
+                                        (it.type == EventType.TOURNAMENT || it.type == EventType.GAME) && !it.date.isBefore(targetDate)
                                     }
                                     val daysUntilNextTournament = nextEvent?.let { ChronoUnit.DAYS.between(targetDate, it.date).toInt() }
 
+                                    // 2. EXCLUSIVE GB TRIAL EXTRACTOR
+                                    val nextGbTrial = upcomingEvents.firstOrNull {
+                                        it.type == EventType.TRIAL && it.title.contains("GB", ignoreCase = true) && !it.date.isBefore(targetDate)
+                                    }
+                                    val daysUntilGbTrial = nextGbTrial?.let { ChronoUnit.DAYS.between(targetDate, it.date).toInt() }
+
+                                    // 3. THE MISSING FIX: Extract the location for today's specific GCal event!
+                                    val eventsToday = upcomingEvents.filter { it.date == targetDate }
+                                    val gcalLocation = eventsToday.firstOrNull { !it.location.isNullOrBlank() }?.location
+
                                     val dayReadiness = if (i == 0) readiness else ReadinessLevel.NORMAL
-                                    val mission = TrainingEngine.getTodaysMission(targetDate, dayReadiness, daysUntilNextTournament, weeklyTrainings, exerciseSwaps, null, pastWorkouts)
+
+                                    // 4. Pass EVERYTHING into the Engine
+                                    val mission = TrainingEngine.getTodaysMission(
+                                        date = targetDate,
+                                        readiness = dayReadiness,
+                                        daysUntilNextTournament = daysUntilNextTournament,
+                                        daysUntilGbTrial = daysUntilGbTrial,
+                                        weeklyTrainings = weeklyTrainings,
+                                        exerciseSwaps = exerciseSwaps,
+                                        gcalLocation = gcalLocation,
+                                        pastWorkouts = pastWorkouts
+                                    )
 
                                     val isToday = i == 0
                                     val headerText = if (isToday) "TODAY'S MISSION" else targetDate.format(DateTimeFormatter.ofPattern("EEEE, MMM dd")).uppercase()
 
-                                    // NEW: Did we already complete this day's mission?
                                     val existingWorkout = pastWorkouts.find {
                                         val wDate = it.workoutDate.toInstant().atZone(ZoneId.systemDefault()).toLocalDate()
                                         wDate == targetDate
@@ -240,8 +262,8 @@ fun ScheduleScreen(
                                         mission = mission,
                                         isToday = isToday,
                                         dateLabel = headerText,
-                                        isCompleted = existingWorkout != null, // <--- NEW PARAMETER
-                                        onClick = { onOpenMission(mission, existingWorkout) } // <--- Pass it back!
+                                        isCompleted = existingWorkout != null,
+                                        onClick = { onOpenMission(mission, existingWorkout) }
                                     )
                                 }
                             }
