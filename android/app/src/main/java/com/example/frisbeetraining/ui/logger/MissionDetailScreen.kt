@@ -2,6 +2,9 @@ package com.example.frisbeetraining.ui.logger
 
 import android.content.Context
 import android.widget.Toast
+import androidx.compose.animation.*
+import androidx.compose.animation.core.*
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
@@ -10,6 +13,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AddCircle
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Error
@@ -18,6 +22,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
@@ -25,6 +30,7 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.edit
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.frisbeetraining.data.local.entity.ExerciseSetEntity
@@ -57,6 +63,7 @@ data class DraftSet(val id: String = UUID.randomUUID().toString(), val weight: S
 fun MissionDetailScreen(
     mission: DailyMission,
     existingWorkout: WorkoutEntity? = null,
+    isToday: Boolean = true, // <--- NEW PARAMETER
     viewModel: WorkoutLoggerViewModel = viewModel(),
     onBackNav: () -> Unit
 ) {
@@ -95,6 +102,21 @@ fun MissionDetailScreen(
 
     val draftSetsMap = remember { mutableStateMapOf<String, List<DraftSet>>() }
     var isDataLoaded by remember { mutableStateOf(false) }
+    var showCelebration by remember { mutableStateOf(false) }
+
+    // SILENT BACKGROUND SAVER
+    fun saveDraftsAsync() {
+        if (existingWorkout != null) return // Don't overwrite drafts with edits of old workouts!
+
+        coroutineScope.launch(Dispatchers.IO) {
+            val snapshot = draftSetsMap.toMap()
+            prefs.edit {
+                putString("DRAFT_RPE", rpeString)
+                putString("DRAFT_NOTES", notesString)
+                putString("DRAFT_SETS", gson.toJson(snapshot))
+            }
+        }
+    }
 
     // INITIALIZATION LOGIC (Edit Mode vs Draft Mode)
     LaunchedEffect(mission, existingWorkout) {
@@ -129,45 +151,31 @@ fun MissionDetailScreen(
         isDataLoaded = true
     }
 
-    // SILENT BACKGROUND SAVER
-    fun saveDraftsAsync() {
-        if (existingWorkout != null) return // Don't overwrite drafts with edits of old workouts!
-
-        coroutineScope.launch(Dispatchers.IO) {
-            val snapshot = draftSetsMap.toMap()
-            prefs.edit {
-                putString("DRAFT_RPE", rpeString)
-                putString("DRAFT_NOTES", notesString)
-                putString("DRAFT_SETS", gson.toJson(snapshot))
-            }
-        }
-    }
-
-    if (!isDataLoaded) {
-        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
-        return
-    }
-
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text(if (existingWorkout != null) "Edit Mission" else "Mission Briefing", fontWeight = FontWeight.Bold) },
-                navigationIcon = { IconButton(onClick = onBackNav) { Icon(Icons.Default.Close, contentDescription = "Close") } },
-                windowInsets = WindowInsets(0.dp),
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
-            )
-        }
-    ) { innerPadding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-                .pointerInput(Unit) { detectTapGestures(onTap = { focusManager.clearFocus() }) }
-                .padding(16.dp)
-                .verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
-        ) {
-            Text("PHASE ${mission.phase} | ${mission.type.name}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Black)
+    Box(modifier = Modifier.fillMaxSize()) {
+        if (!isDataLoaded) {
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+        } else {
+            Scaffold(
+                topBar = {
+                    TopAppBar(
+                        title = { Text(if (existingWorkout != null) "Edit Mission" else "Mission Briefing", fontWeight = FontWeight.Bold) },
+                        navigationIcon = { IconButton(onClick = onBackNav) { Icon(Icons.Default.Close, contentDescription = "Close") } },
+                        windowInsets = WindowInsets(0.dp),
+                        colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
+                    )
+                }
+            ) { innerPadding ->
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(innerPadding)
+                        .pointerInput(Unit) { detectTapGestures(onTap = { focusManager.clearFocus() }) }
+                        .padding(16.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                ) {
+            val missionTypeName = mission.type.name.replace("_", " ")
+            Text("PHASE ${mission.phase} | $missionTypeName", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Black)
             Text(mission.title, style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Black)
             Text(mission.description, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.secondary)
 
@@ -360,68 +368,152 @@ fun MissionDetailScreen(
                 Text("No structured gym exercises today. Just log the RPE to mark it complete!", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.secondary)
             }
 
-            Spacer(modifier = Modifier.height(8.dp))
-            Text("Session Wrap-Up", fontWeight = FontWeight.Black, style = MaterialTheme.typography.titleLarge)
-            Card(modifier = Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    OutlinedTextField(
-                        value = rpeString,
-                        onValueChange = { rpeString = it; saveDraftsAsync() },
-                        label = { Text("Session RPE (1-10)") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        modifier = Modifier.fillMaxWidth(),
-                        singleLine = true
-                    )
-                    OutlinedTextField(
-                        value = notesString,
-                        onValueChange = { notesString = it; saveDraftsAsync() },
-                        label = { Text("Notes / Gamification Triggers") },
-                        modifier = Modifier.fillMaxWidth().height(100.dp),
-                        maxLines = 4
+            val canLog = isToday || existingWorkout != null
+
+            if (canLog) {
+                // SESSION WRAP UP (Only visible if it's today or a past edit)
+                Spacer(modifier = Modifier.height(8.dp))
+                Text("Session Wrap-Up", fontWeight = FontWeight.Black, style = MaterialTheme.typography.titleLarge)
+                Card(modifier = Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        OutlinedTextField(value = rpeString, onValueChange = { rpeString = it; saveDraftsAsync() }, label = { Text("Session RPE (1-10)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth(), singleLine = true)
+                        OutlinedTextField(value = notesString, onValueChange = { notesString = it; saveDraftsAsync() }, label = { Text("Notes / Gamification Triggers") }, modifier = Modifier.fillMaxWidth().height(100.dp), maxLines = 4)
+                    }
+                }
+
+                Button(
+                    onClick = {
+                        val rpe = rpeString.toIntOrNull() ?: 5
+                        val finalSets = mutableListOf<ExerciseSetEntity>()
+                        draftSetsMap.forEach { (exName, draftList) ->
+                            draftList.forEach { draft ->
+                                val weight = draft.weight.toFloatOrNull()
+                                val reps = draft.reps.toIntOrNull()
+                                if (weight != null || reps != null) {
+                                    finalSets.add(
+                                        ExerciseSetEntity(
+                                            id = UUID.randomUUID().toString(),
+                                            workoutSessionId = "",
+                                            exerciseName = exName,
+                                            weight = weight,
+                                            reps = reps,
+                                            durationSeconds = null,
+                                            createdAt = Date(),
+                                            updatedAt = Date()
+                                        )
+                                    )
+                                }
+                            }
+                        }
+
+                        viewModel.saveStructuredWorkout(mission, rpe, notesString, finalSets, existingWorkout?.id)
+                        
+                        if (existingWorkout == null) {
+                            prefs.edit { remove("DRAFT_RPE"); remove("DRAFT_NOTES"); remove("DRAFT_SETS") }
+                            showCelebration = true
+                            coroutineScope.launch {
+                                kotlinx.coroutines.delay(1500L) // Fixed delay
+                                onBackNav()
+                            }
+                        } else {
+                            Toast.makeText(context, "Mission Updated!", Toast.LENGTH_SHORT).show()
+                            onBackNav()
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth().height(56.dp)
+                ) {
+                    Text(if (existingWorkout != null) "Update Mission & Sync" else "Complete Mission & Sync", style = MaterialTheme.typography.titleMedium)
+                }
+            } else {
+                // LOOK-AHEAD PREVIEW MESSAGE
+                Card(
+                    modifier = Modifier.fillMaxWidth().padding(top = 16.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)
+                ) {
+                    Text(
+                        text = "This is a preview of a future mission. You can log your results on the actual day.",
+                        modifier = Modifier.padding(16.dp),
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                        fontWeight = FontWeight.Bold
                     )
                 }
             }
 
-            Button(
-                onClick = {
-                    val rpe = rpeString.toIntOrNull() ?: 5
-
-                    val finalSets = mutableListOf<ExerciseSetEntity>()
-                    draftSetsMap.forEach { (exName, draftList) ->
-                        draftList.forEach { draft ->
-                            val weight = draft.weight.toFloatOrNull()
-                            val reps = draft.reps.toIntOrNull()
-                            if (weight != null || reps != null) {
-                                finalSets.add(
-                                    ExerciseSetEntity(
-                                        id = UUID.randomUUID().toString(),
-                                        workoutSessionId = "",
-                                        exerciseName = exName,
-                                        weight = weight,
-                                        reps = reps,
-                                        durationSeconds = null,
-                                        createdAt = Date(),
-                                        updatedAt = Date()
-                                    )
-                                )
-                            }
-                        }
-                    }
-
-                    viewModel.saveStructuredWorkout(mission, rpe, notesString, finalSets, existingWorkout?.id)
-
-                    if (existingWorkout == null) {
-                        prefs.edit { remove("DRAFT_RPE"); remove("DRAFT_NOTES"); remove("DRAFT_SETS") }
-                    }
-
-                    Toast.makeText(context, if (existingWorkout != null) "Mission Updated!" else "Mission Accomplished!", Toast.LENGTH_SHORT).show()
-                    onBackNav()
-                },
-                modifier = Modifier.fillMaxWidth().height(56.dp)
-            ) {
-                Text(if (existingWorkout != null) "Update Mission & Sync" else "Complete Mission & Sync", style = MaterialTheme.typography.titleMedium)
-            }
             Spacer(modifier = Modifier.height(80.dp))
+        }
+    }
+}
+
+        // --- FULL SCREEN CELEBRATION OVERLAY ---
+        AnimatedVisibility(
+            visible = showCelebration,
+            enter = slideInVertically(initialOffsetY = { it }, animationSpec = tween(500, easing = EaseOutBack)) + fadeIn(),
+            exit = slideOutVertically(targetOffsetY = { -it }, animationSpec = tween(500, easing = EaseInBack)) + fadeOut(),
+            modifier = Modifier.fillMaxSize()
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(MaterialTheme.colorScheme.primary)
+                    // Consume touches so user can't tap buttons underneath while animating
+                    .pointerInput(Unit) { detectTapGestures { } },
+                contentAlignment = Alignment.Center
+            ) {
+                ConfettiOverlay()
+
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                ) {
+                    Icon(
+                        Icons.Default.CheckCircle,
+                        contentDescription = "Mission Accomplished",
+                        tint = Color.White,
+                        modifier = Modifier.size(120.dp)
+                    )
+                    Text(
+                        "Mission Accomplished!",
+                        color = Color.White,
+                        style = MaterialTheme.typography.headlineLarge,
+                        fontWeight = FontWeight.Black,
+                        fontSize = 32.sp
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun ConfettiOverlay() {
+    val colors = listOf(Color.Red, Color.Yellow, Color.Green, Color.Blue, Color.Cyan, Color.Magenta)
+    
+    val particles = remember {
+        List(50) {
+            Triple(
+                (0..100).random() / 100f, // x
+                (0..100).random() / 100f, // delay
+                colors.random()
+            )
+        }
+    }
+
+    Canvas(modifier = Modifier.fillMaxSize()) {
+        val w = size.width
+        val h = size.height
+        
+        particles.forEach { (xPos, delay, color) ->
+            // Simple loop based on time
+            val progress = ((System.currentTimeMillis() % 2000) / 2000f + delay) % 1.0f
+            val y = progress * h
+            val x = xPos * w
+            
+            drawRect(
+                color = color,
+                topLeft = androidx.compose.ui.geometry.Offset(x, y),
+                size = androidx.compose.ui.geometry.Size(10.dp.toPx(), 10.dp.toPx())
+            )
         }
     }
 }

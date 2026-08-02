@@ -54,7 +54,9 @@ import java.time.temporal.ChronoUnit
 fun ScheduleScreen(
     viewModel: WorkoutLoggerViewModel = viewModel(),
     onOpenSettings: () -> Unit = {},
-    onOpenMission: (DailyMission, com.example.frisbeetraining.data.local.entity.WorkoutEntity?) -> Unit = { _, _ -> }) {
+    // NEW: Add a Boolean to tell the Router if this is today's mission
+    onOpenMission: (DailyMission, com.example.frisbeetraining.data.local.entity.WorkoutEntity?, Boolean) -> Unit = { _, _, _ -> }
+) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
     val healthConnectManager = remember { HealthConnectManager(context) }
@@ -263,7 +265,10 @@ fun ScheduleScreen(
                                         isToday = isToday,
                                         dateLabel = headerText,
                                         isCompleted = existingWorkout != null,
-                                        onClick = { onOpenMission(mission, existingWorkout) }
+                                        onClick = {
+                                            // FIX: Allow clicking any day, and pass the isToday boolean!
+                                            onOpenMission(mission, existingWorkout, isToday)
+                                        }
                                     )
                                 }
                             }

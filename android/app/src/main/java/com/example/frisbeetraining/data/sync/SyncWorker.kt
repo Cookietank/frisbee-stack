@@ -5,8 +5,7 @@ import android.util.Log
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import com.example.frisbeetraining.data.local.AppDatabase
-import com.example.frisbeetraining.data.remote.RetrofitClient
-import com.example.frisbeetraining.data.remote.SyncPayload
+import com.example.frisbeetraining.data.remote.*
 import com.google.gson.GsonBuilder
 import java.time.Instant
 import java.util.Date
@@ -37,11 +36,16 @@ class SyncWorker(
             val targetsToPush = dao.getGoldenTargetsModifiedSince(lastSyncDate)
             val calendarToPush = dao.getCalendarEventsModifiedSince(lastSyncDate)
 
+            val settingsToPush = listOf(
+                AppSettingPayload("WEEKLY_SCHEDULE", prefs.prefs.getString("WEEKLY_SCHEDULE", "[]") ?: "[]", Date()),
+                AppSettingPayload("EXERCISE_SWAPS", prefs.prefs.getString("EXERCISE_SWAPS", "{}") ?: "{}", Date())
+            )
+
             if (workoutsToPush.isNotEmpty() || setsToPush.isNotEmpty() || metricsToPush.isNotEmpty() ||
-                nutritionToPush.isNotEmpty() || gamificationToPush.isNotEmpty() || targetsToPush.isNotEmpty() || calendarToPush.isNotEmpty()) {
+                nutritionToPush.isNotEmpty() || gamificationToPush.isNotEmpty() || targetsToPush.isNotEmpty() || calendarToPush.isNotEmpty() || settingsToPush.isNotEmpty()) {
 
                 val payload = SyncPayload(
-                    workoutsToPush, setsToPush, metricsToPush, nutritionToPush, gamificationToPush, targetsToPush, calendarToPush
+                    workoutsToPush, setsToPush, metricsToPush, nutritionToPush, gamificationToPush, targetsToPush, calendarToPush, settingsToPush
                 )
 
                 // GOD MODE TELEMETRY: Save the EXACT payload as a JSON string
@@ -68,6 +72,11 @@ class SyncWorker(
                 dao.upsertGamificationProfiles(serverData.data.gamificationProfiles)
                 dao.upsertGoldenTargets(serverData.data.goldenTargets)
                 dao.upsertCalendarEvents(serverData.data.calendarEvents)
+
+                // Save synced App Settings back to SharedPrefs
+                serverData.data.appSettings.forEach { setting ->
+                    prefs.prefs.edit().putString(setting.id, setting.value).apply()
+                }
 
                 prefs.updateLastSyncTimestamp(serverData.timestamp)
                 prefs.prefs.edit().putString("LAST_SYNC_ERROR", "None").apply()

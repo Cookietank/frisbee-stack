@@ -1,33 +1,41 @@
-# Fix Exercise Swapping and Missing GIFs
+# Polish and Content Fixes
 
-This plan addresses the UI issue where the "Swap" button disappears after replacing an exercise and adds missing GIF demonstrations for key alternative exercises.
+This plan addresses a variety of user-reported issues ranging from missing content (GIFs) to UI polish and logic refinements in the training engine.
+
+## User Review Required
+
+> [!NOTE]
+> The Nordic Hamstring Curl GIF is being mapped to "Assisted Prone Hamstring" which is the closest visual match in the dataset.
 
 ## Proposed Changes
+
+### [Content & Library]
+
+#### [MODIFY] [ExerciseLibrary.kt](file:///C:/Projects/frisbee-stack/android/app/src/main/java/com/example/frisbeetraining/domain/ExerciseLibrary.kt)
+- **Nordic Hamstring Curls**: Add verified GIF URL `videos/0016-VedGSby.gif`.
+- **Barbell Deadlift**: Add `Trap Bar Deadlift` and `Dumbbell RDL` as alternatives so the "Swap" button appears.
+
+### [Training Engine]
+
+#### [MODIFY] [TrainingEngine.kt](file:///C:/Projects/frisbee-stack/android/app/src/main/java/com/example/frisbeetraining/domain/TrainingEngine.kt)
+- **Sunday Logic**: Change default Sunday mission from "Match Day / Rest" to "Rest Day" with `MissionType.RECOVERY`.
+- **Tournament Integration**: Add explicit handling for `daysUntilNextTournament == 0` to set the mission to "Tournament Day" with `MissionType.TOURNAMENT`.
+- **Description Polish**: Remove the `[P1]` (priority) prefix from training session descriptions to reduce clutter.
 
 ### [UI Components]
 
 #### [MODIFY] [MissionDetailScreen.kt](file:///C:/Projects/frisbee-stack/android/app/src/main/java/com/example/frisbeetraining/ui/logger/MissionDetailScreen.kt)
-- Refactor the exercise loop to anchor the "Swap" dropdown to the **prescribed exercise** from the mission template (`ex.name`).
-- This ensures that even after a swap, the dropdown button remains visible and allows the user to switch back to the "Original" or choose another alternative.
-- Update the dropdown menu items to always show the original mission exercise and all available alternatives defined in the library for that slot.
-
-### [Domain Layer]
-
-#### [MODIFY] [ExerciseLibrary.kt](file:///C:/Projects/frisbee-stack/android/app/src/main/java/com/example/frisbeetraining/domain/ExerciseLibrary.kt)
-- Add top-level definitions to `baseExercises` for common alternatives to ensure they have high-quality GIFs and descriptions:
-    - **Walking Lunges**: Added with verified GIF `videos/1460-IZVHb27.gif`.
-    - **Lying Leg Curls**: Added with verified GIF `videos/0586-17lJ1kr.gif`.
-    - **Dumbbell RDL**: Added with verified GIF `videos/1459-rR0LJzx.gif`.
-    - **Leg Press**: Added with verified GIF `videos/0739-iO09l6V.gif`.
+- **Formatting**: Replace underscores with spaces when displaying the mission type (e.g., "TEAM TRAINING" instead of "TEAM_TRAINING").
+- **Celebration Animation**:
+    - Update `AnimatedVisibility` to use `slideInVertically` from the bottom and `slideOutVertically` through the top.
+    - Add a `ConfettiOverlay` component that renders colorful falling particles during the celebration.
 
 ## Verification Plan
 
 ### Manual Verification
-- Deploy the app.
-- Open a mission (e.g., "Bulgarian Split Squats").
-- Swap "Bulgarian Split Squats" for "Walking Lunges".
-- **Verify**: The "Swap" button should still be visible on the card.
-- **Verify**: You should now see a GIF for "Walking Lunges".
-- Use the dropdown to swap back to "Bulgarian Split Squats".
-- **Verify**: The UI updates correctly and returns to the original state.
-- Check "Nordic Hamstring Curls" -> "Lying Leg Curls" and verify the GIF appears.
+- **GIFs**: Verify Nordic Hamstring Curls now shows an animation.
+- **Swapping**: Verify Barbell Deadlift now has a "Swap" button.
+- **Sunday**: Verify a Sunday without a match shows as a "Rest Day" and not a "Tournament".
+- **Tournament**: Add a tournament to the calendar for "Today" and verify the mission title changes to "Tournament Day".
+- **Animation**: Complete a mission and verify the new swipe motion and confetti effect.
+- **Text**: Verify "TEAM TRAINING" is displayed without an underscore.

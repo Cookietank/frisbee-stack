@@ -63,6 +63,9 @@ interface FrisbeeDao {
     @Query("SELECT * FROM nutrition_logs WHERE updatedAt > :lastSync")
     suspend fun getNutritionModifiedSince(lastSync: Date): List<NutritionEntity>
 
+    @Query("SELECT * FROM health_metrics WHERE deletedAt IS NULL ORDER BY metricDate DESC LIMIT 7")
+    suspend fun getRecentHealthMetricsSnapshot(): List<HealthMetricEntity>
+
     @Query("SELECT * FROM gamification_profile WHERE updatedAt > :lastSync")
     suspend fun getGamificationModifiedSince(lastSync: Date): List<GamificationEntity>
 

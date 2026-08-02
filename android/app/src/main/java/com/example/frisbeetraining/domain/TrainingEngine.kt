@@ -108,7 +108,7 @@ object TrainingEngine {
                     TrainingFocus.PICKUP -> "Pickup flow."
                     TrainingFocus.GENERAL -> "General practice."
                 }
-                descBuilder.append("• [P${t.priority ?: 1}] $tName $tEnv (${t.startTime}-${t.endTime}): $fStr\n")
+                descBuilder.append("• $tName $tEnv (${t.startTime}-${t.endTime}): $fStr\n")
             }
 
             DailyMission(
@@ -120,7 +120,7 @@ object TrainingEngine {
                 exercises = emptyList()
             )
         } else {
-            // Default GB U24 Baseline
+            // Default Baseline Logic
             when (dayOfWeek) {
                 1 -> DailyMission(phase, "Heavy Lower Body", "Focus on eccentric braking strength.", MissionType.GYM, Team.NONE, listOf(
                     ExerciseTemplate("Trap Bar Deadlift", 4, "5 reps @ 80% 1RM"),
@@ -136,9 +136,21 @@ object TrainingEngine {
                 ))
                 5 -> DailyMission(phase, "COD Field Session", "Partner-resisted decelerations and Reactive L-Drills.", MissionType.FIELD)
                 6 -> DailyMission(phase, "Rest / Mobility", "Complete physical rest or light stretching.", MissionType.RECOVERY)
-                else -> DailyMission(phase, "Match Day / Rest", "Focus on technical execution.", MissionType.TOURNAMENT)
+                else -> DailyMission(phase, "Rest Day", "Complete physical rest and mental reset.", MissionType.RECOVERY)
             }
 
+        }
+
+        // 3.7 TOURNAMENT DAY OVERRIDE (If an event is EXACTLY today)
+        if (daysUntilNextTournament != null && daysUntilNextTournament == 0) {
+            baseMission = DailyMission(
+                phase = phase,
+                title = "Tournament Day",
+                description = "CALENDAR OVERRIDE: Peak performance mode. Execute team strategy. Nutrition and hydration are top priority.",
+                type = MissionType.TOURNAMENT,
+                team = Team.NONE,
+                exercises = emptyList()
+            )
         }
         // 3.5 AUTO-REGULATION (Volume Management based on past RPE)
         val lastSameMission = pastWorkouts

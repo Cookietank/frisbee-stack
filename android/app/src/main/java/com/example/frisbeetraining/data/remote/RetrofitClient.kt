@@ -24,12 +24,10 @@ object RetrofitClient {
         }
 
         if (retrofit == null || currentIp != ipInput) {
-
             val gson = GsonBuilder()
                 .setDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'")
                 .create()
 
-            // FIX: Extend network timeout to 30 seconds to allow PC to process bulk data!
             val okHttpClient = OkHttpClient.Builder()
                 .connectTimeout(30, TimeUnit.SECONDS)
                 .readTimeout(30, TimeUnit.SECONDS)
@@ -46,5 +44,11 @@ object RetrofitClient {
         }
 
         return retrofit!!.create(SyncApiService::class.java)
+    }
+
+    // THE FIX: Allows the UI to forcefully dump the corrupted network cache!
+    fun reset() {
+        retrofit = null
+        currentIp = null
     }
 }

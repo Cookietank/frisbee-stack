@@ -73,18 +73,29 @@ object ExerciseLibrary {
             alternatives = listOf("Bulgarian Split Squats", "Leg Press"), startPercentOfPb = 0.50f, incrementAdvice = "+ 2kg per set",
             gifUrl = "https://raw.githubusercontent.com/hasaneyldrm/exercises-dataset/main/videos/1460-IZVHb27.gif"
         ),
+        "Walking Lunge" to ExerciseInfo( // Map singular for dataset matching
+            name = "Walking Lunge", description = "Take large steps forward, dropping back knee towards floor.",
+            alternatives = listOf("Bulgarian Split Squats", "Leg Press"), startPercentOfPb = 0.50f, incrementAdvice = "+ 2kg per set",
+            gifUrl = "https://raw.githubusercontent.com/hasaneyldrm/exercises-dataset/main/videos/1460-IZVHb27.gif"
+        ),
         "Nordic Hamstring Curls" to ExerciseInfo(
             name = "Nordic Hamstring Curls", description = "Kneel, anchor feet, slowly lower chest to floor catching yourself.",
-            alternatives = listOf("Lying Leg Curls"), startPercentOfPb = 0.0f, incrementAdvice = "Focus on slower eccentric fall."
+            alternatives = listOf("Lying Leg Curls"), startPercentOfPb = 0.0f, incrementAdvice = "Focus on slower eccentric fall.",
+            gifUrl = "https://raw.githubusercontent.com/hasaneyldrm/exercises-dataset/main/videos/0016-VedGSby.gif"
         ),
         "Lying Leg Curls" to ExerciseInfo(
             name = "Lying Leg Curls", description = "Lie face down, curl weight towards glutes. Target hamstrings.",
             alternatives = listOf("Nordic Hamstring Curls"), startPercentOfPb = 0.40f, incrementAdvice = "+ 2.5kg per set",
             gifUrl = "https://raw.githubusercontent.com/hasaneyldrm/exercises-dataset/main/videos/0586-17lJ1kr.gif"
         ),
+        "Lying Leg Curl" to ExerciseInfo( // Map singular for dataset matching
+            name = "Lying Leg Curl", description = "Lie face down, curl weight towards glutes. Target hamstrings.",
+            alternatives = listOf("Nordic Hamstring Curls"), startPercentOfPb = 0.40f, incrementAdvice = "+ 2.5kg per set",
+            gifUrl = "https://raw.githubusercontent.com/hasaneyldrm/exercises-dataset/main/videos/0586-17lJ1kr.gif"
+        ),
         "Dumbbell RDL" to ExerciseInfo(
             name = "Dumbbell RDL", description = "Hinge at hips with dumbbells, keeping back flat and slight knee bend.",
-            alternatives = emptyList(), startPercentOfPb = 0.55f, incrementAdvice = "+ 2.5kg per set",
+            alternatives = listOf("Barbell Deadlift", "Trap Bar Deadlift"), startPercentOfPb = 0.55f, incrementAdvice = "+ 2.5kg per set",
             gifUrl = "https://raw.githubusercontent.com/hasaneyldrm/exercises-dataset/main/videos/1459-rR0LJzx.gif"
         ),
         "Leg Press" to ExerciseInfo(
@@ -99,7 +110,7 @@ object ExerciseLibrary {
         ),
         "Barbell Deadlift" to ExerciseInfo(
             name = "Barbell Deadlift", description = "Conventional deadlift. Build posterior chain max strength.",
-            alternatives = emptyList(), startPercentOfPb = 0.60f, incrementAdvice = "+ 5kg to 10kg per set",
+            alternatives = listOf("Trap Bar Deadlift", "Dumbbell RDL"), startPercentOfPb = 0.60f, incrementAdvice = "+ 5kg to 10kg per set",
             gifUrl = "https://raw.githubusercontent.com/hasaneyldrm/exercises-dataset/main/videos/0032-ila4NZS.gif"
         )
     )

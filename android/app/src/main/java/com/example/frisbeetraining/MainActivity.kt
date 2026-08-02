@@ -121,22 +121,24 @@ class MainActivity : ComponentActivity() {
                     // Main Routing Box
                     Box(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
                         var activeMission by remember { mutableStateOf<com.example.frisbeetraining.domain.DailyMission?>(null) }
-                        // ADD THE EXISTING WORKOUT TRACKER:
                         var activeExistingWorkout by remember { mutableStateOf<com.example.frisbeetraining.data.local.entity.WorkoutEntity?>(null) }
+                        var activeIsToday by remember { mutableStateOf(true) } // <--- NEW STATE
 
                         when (currentScreen) {
                             "home" -> ScheduleScreen(
                                 onOpenSettings = { currentScreen = "settings" },
-                                onOpenMission = { mission, existingWk ->
+                                onOpenMission = { mission, existingWk, isToday -> // <--- CATCH IT HERE
                                     activeMission = mission
-                                    activeExistingWorkout = existingWk // Capture it!
+                                    activeExistingWorkout = existingWk
+                                    activeIsToday = isToday
                                     currentScreen = "mission_detail"
                                 }
                             )
                             "mission_detail" -> activeMission?.let { mission ->
                                 MissionDetailScreen(
                                     mission = mission,
-                                    existingWorkout = activeExistingWorkout, // Pass it down!
+                                    existingWorkout = activeExistingWorkout,
+                                    isToday = activeIsToday, // <--- PASS IT DOWN
                                     onBackNav = { currentScreen = "home" }
                                 )
                             }

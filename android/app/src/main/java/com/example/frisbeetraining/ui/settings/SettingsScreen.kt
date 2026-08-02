@@ -7,7 +7,6 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
 import android.widget.Toast
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -29,17 +28,18 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import androidx.work.*
+import com.example.frisbeetraining.R
 import com.example.frisbeetraining.data.remote.RetrofitClient
 import com.example.frisbeetraining.data.sync.SyncWorker
-import com.example.frisbeetraining.sensors.HealthConnectManager
-import kotlinx.coroutines.launch
-
 import com.example.frisbeetraining.domain.Team
-import com.example.frisbeetraining.domain.TrainingFocus // <--- Make sure this is imported!
+import com.example.frisbeetraining.domain.TrainingFocus
 import com.example.frisbeetraining.domain.WeeklyTraining
+import com.example.frisbeetraining.sensors.HealthConnectManager
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
+import kotlinx.coroutines.launch
 import java.util.UUID
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(onBackNav: () -> Unit) {
@@ -51,10 +51,10 @@ fun SettingsScreen(onBackNav: () -> Unit) {
                 title = {
                     Text(
                         text = when(currentView) {
-                            "network" -> "Network Settings"
+                            "network" -> "Network & Diagnostics"
                             "permissions" -> "App Permissions"
                             "notifications" -> "Notifications"
-                            "diagnostics" -> "App Diagnostics"
+                            "team_schedule" -> "Team Schedule"
                             "glossary" -> "Sports Science"
                             else -> "Settings"
                         },
@@ -76,11 +76,10 @@ fun SettingsScreen(onBackNav: () -> Unit) {
         Box(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
             when (currentView) {
                 "menu" -> SettingsMenu(onNavigate = { currentView = it })
-                "team_schedule" -> TeamScheduleView()
-                "network" -> NetworkSettingsView()
+                "network" -> NetworkAndDiagnosticsView()
                 "permissions" -> PermissionsView()
                 "notifications" -> NotificationsView()
-                "diagnostics" -> DiagnosticsView()
+                "team_schedule" -> TeamScheduleView()
                 "glossary" -> GlossaryView()
             }
         }
@@ -90,12 +89,11 @@ fun SettingsScreen(onBackNav: () -> Unit) {
 @Composable
 fun SettingsMenu(onNavigate: (String) -> Unit) {
     LazyColumn(modifier = Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        item { MenuButton("Network Configuration", Icons.Default.CloudSync) { onNavigate("network") } }
+        item { MenuButton("Weekly Team Schedule", Icons.Default.DateRange) { onNavigate("team_schedule") } }
+        item { MenuButton("Network & Diagnostics", Icons.Default.CloudSync) { onNavigate("network") } } // <--- MERGED
         item { MenuButton("App Permissions", Icons.Default.Lock) { onNavigate("permissions") } }
         item { MenuButton("Notifications & Coach", Icons.Default.Notifications) { onNavigate("notifications") } }
-        item { MenuButton("App Diagnostics & Payloads", Icons.Default.Build) { onNavigate("diagnostics") } }
         item { MenuButton("Sports Science Glossary", Icons.Default.Info) { onNavigate("glossary") } }
-        item { MenuButton("Weekly Team Schedule", Icons.Default.DateRange) { onNavigate("team_schedule") } }
     }
 }
 
@@ -115,12 +113,20 @@ fun MenuButton(title: String, icon: androidx.compose.ui.graphics.vector.ImageVec
 }
 
 @Composable
-fun NetworkSettingsView() {
+fun NetworkAndDiagnosticsView() {
     val context = LocalContext.current
     val prefs = context.getSharedPreferences("frisbee_settings", Context.MODE_PRIVATE)
-    var ipAddress by remember { mutableStateOf(prefs.getString("TAILSCALE_IP", "100.x.x.x:3000") ?: "") }
+    val coroutineScope = rememberCoroutineScope()
 
-    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+    var ipAddress by remember { mutableStateOf(prefs.getString("TAILSCALE_IP", "100.x.x.x:3000") ?: "") }
+    var testResult by remember { mutableStateOf("Idle") }
+    var savedError by remember { mutableStateOf(prefs.getString("LAST_SYNC_ERROR", "None") ?: "None") }
+    var payloadJson by remember { mutableStateOf(prefs.getString("LAST_PUSH_PAYLOAD", "No payload generated yet.") ?: "") }
+
+    Column(modifier = Modifier.fillMaxSize().padding(16.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+
+        // --- NETWORK INPUT ---
+        Text("Network Configuration", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleLarge)
         OutlinedTextField(
             value = ipAddress,
             onValueChange = { ipAddress = it },
@@ -132,13 +138,75 @@ fun NetworkSettingsView() {
         Button(
             onClick = {
                 prefs.edit().putString("TAILSCALE_IP", ipAddress).apply()
-                Toast.makeText(context, "IP Saved!", Toast.LENGTH_SHORT).show()
+                RetrofitClient.reset() // <--- FIX: Forces Android to clear the poisoned network cache!
+                Toast.makeText(context, "IP Saved & Network Reset!", Toast.LENGTH_SHORT).show()
             },
             modifier = Modifier.fillMaxWidth()
-        ) { Text("Save Network Config") }
+        ) { Text("Save IP Address") }
+
+        HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.2f))
+
+        // --- MANUAL SYNC OPS ---
+        Text("Manual Operations", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
+
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            Button(
+                onClick = {
+                    testResult = "Standard Sync Queued..."
+                    val wm = WorkManager.getInstance(context)
+                    val req = OneTimeWorkRequestBuilder<SyncWorker>().setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()).build()
+                    wm.enqueueUniqueWork("MASTER_SYNC_JOB", ExistingWorkPolicy.APPEND_OR_REPLACE, req)
+                },
+                modifier = Modifier.weight(1f)
+            ) { Text("Standard Sync", maxLines = 1) }
+
+            Button(
+                onClick = {
+                    prefs.edit().putString("LAST_SYNC_TIME", "1970-01-01T00:00:00.000Z").apply()
+                    testResult = "Full Resync Queued..."
+                    val wm = WorkManager.getInstance(context)
+                    val req = OneTimeWorkRequestBuilder<SyncWorker>().setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()).build()
+                    wm.enqueueUniqueWork("MASTER_SYNC_JOB", ExistingWorkPolicy.APPEND_OR_REPLACE, req)
+                    Toast.makeText(context, "Clock reset to 1970", Toast.LENGTH_SHORT).show()
+                },
+                modifier = Modifier.weight(1f),
+                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+            ) { Text("Nuke & Resync", maxLines = 1) }
+        }
+
+        Button(
+            onClick = {
+                savedError = prefs.getString("LAST_SYNC_ERROR", "None") ?: "None"
+                payloadJson = prefs.getString("LAST_PUSH_PAYLOAD", "No payload generated yet.") ?: ""
+            },
+            modifier = Modifier.fillMaxWidth(),
+            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.secondary)
+        ) { Text("Refresh Telemetry View") }
+
+        // --- ERROR STATUS ---
+        if (savedError != "None") {
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer), modifier = Modifier.fillMaxWidth()) {
+                Text("Last Worker Crash:\n$savedError", modifier = Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onErrorContainer, fontWeight = FontWeight.Bold)
+            }
+        } else if (testResult != "Idle") {
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant), modifier = Modifier.fillMaxWidth()) {
+                Text("Status: $testResult", modifier = Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant, fontWeight = FontWeight.Bold)
+            }
+        }
+
+        // --- PAYLOAD VIEWER ---
+        Text("Last PUSH Payload Generator", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
+        Card(modifier = Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
+            Text(
+                text = payloadJson,
+                modifier = Modifier.padding(16.dp),
+                fontFamily = FontFamily.Monospace,
+                style = MaterialTheme.typography.labelSmall
+            )
+        }
+        Spacer(modifier = Modifier.height(80.dp))
     }
 }
-
 @Composable
 fun PermissionsView() {
     val context = LocalContext.current
@@ -201,7 +269,7 @@ fun NotificationsView() {
                     notificationManager.createNotificationChannel(NotificationChannel(channelId, "Daily Coach", NotificationManager.IMPORTANCE_DEFAULT))
                 }
                 val builder = NotificationCompat.Builder(context, channelId)
-                    .setSmallIcon(android.R.drawable.ic_popup_reminder)
+                    .setSmallIcon(com.example.frisbeetraining.R.drawable.ic_notification_frisbee)
                     .setContentTitle("Test: Mission Brief")
                     .setContentText("This is a test of the automated coach system.")
                     .setPriority(NotificationCompat.PRIORITY_DEFAULT)

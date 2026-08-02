@@ -1,3 +1,4 @@
-- [x] Refactor Swap Logic in `MissionDetailScreen.kt` (Anchored to template)
-- [x] Add missing GIF definitions to `ExerciseLibrary.kt`
-- [x] Verify fix in-app (Build successful)
+- [x] Update `ExerciseLibrary.kt` (Nordic GIF & Deadlift swaps)
+- [x] Refactor `TrainingEngine.kt` (Sunday logic, Tournament detection, Clutter removal)
+- [x] Polish `MissionDetailScreen.kt` (Underscore fix, Swipe/Confetti animation)
+- [x] Verify all fixes in-app (Build successful)
